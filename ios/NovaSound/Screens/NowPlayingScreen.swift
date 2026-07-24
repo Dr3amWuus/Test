@@ -18,24 +18,28 @@ struct NowPlayingScreen: View {
         ZStack {
             AppBackground()
             if let t = store.current {
+                // Matches the original design handoff exactly (Retro Music -
+                // Phone prototype): only the artwork sits in a flexible,
+                // centered region — everything below it (title through
+                // LISTE/SAVE) uses small fixed margins and hugs the bottom
+                // with just a little clearance, it isn't centered as a group.
                 VStack(spacing: 0) {
                     topBar(t)
                         .padding(.top, 16)
 
-                    // Centered explicitly in the space left below the header —
-                    // guarantees exactly equal top/bottom margins around this
-                    // group, rather than relying on two separate Spacers to
-                    // happen to split leftover space evenly.
-                    VStack(spacing: 14) {
-                        concept(t)
-                        titleBlock(t)
-                        scrubber
-                        transport
-                        secondaryRow
-                        if showQueue { QueuePanel() }
-                        if showSave { SavePanel(track: t) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    concept(t)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+
+                    titleBlock(t)
+                        .padding(.top, 10)
+                    scrubber
+                        .padding(.top, 18)
+                    transport
+                        .padding(.top, 14)
+                    secondaryRow
+                        .padding(.top, 20)
+                    if showQueue { QueuePanel().padding(.top, 16) }
+                    if showSave { SavePanel(track: t).padding(.top, 16) }
                 }
                 .padding(.horizontal, 22).padding(.bottom, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
