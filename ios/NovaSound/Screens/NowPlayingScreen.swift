@@ -18,22 +18,26 @@ struct NowPlayingScreen: View {
         ZStack {
             AppBackground()
             if let t = store.current {
-                VStack(spacing: 14) {
+                VStack(spacing: 0) {
                     topBar(t)
-                    // Flexible on both ends so leftover vertical space is shared
-                    // between "below the header" and "below the buttons" instead
-                    // of all piling up as one dead zone under LISTE/SAVE.
-                    Spacer(minLength: 12)
-                    concept(t)
-                    titleBlock(t)
-                    scrubber
-                    transport
-                    secondaryRow
-                    if showQueue { QueuePanel() }
-                    if showSave { SavePanel(track: t) }
-                    Spacer(minLength: 12)
+                        .padding(.top, 16)
+
+                    // Centered explicitly in the space left below the header —
+                    // guarantees exactly equal top/bottom margins around this
+                    // group, rather than relying on two separate Spacers to
+                    // happen to split leftover space evenly.
+                    VStack(spacing: 14) {
+                        concept(t)
+                        titleBlock(t)
+                        scrubber
+                        transport
+                        secondaryRow
+                        if showQueue { QueuePanel() }
+                        if showSave { SavePanel(track: t) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 }
-                .padding(.horizontal, 22).padding(.vertical, 16)
+                .padding(.horizontal, 22).padding(.bottom, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
