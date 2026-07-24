@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Pixelify+Sans:wght@400;500;600;700&family=VT323&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#050208;font-family:"Pixelify Sans",system-ui,sans-serif}
+  a{color:#c79bff;text-decoration:none}a:hover{color:#e0c8ff}
+  ::-webkit-scrollbar{width:0;height:0}
+  .ps{font-family:"Press Start 2P",monospace}
+  .vt{font-family:"VT323",monospace}
+  @keyframes rmfade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  @keyframes rmpulse{0%,100%{opacity:.5}50%{opacity:1}}
+  @keyframes rmspin{to{transform:rotate(360deg)}}
+  .rmtile{transition:transform .15s ease,background .15s ease}
+  .rmtile:active{transform:scale(.96)}
+  .rmglass{background:rgba(255,255,255,.06);border:1px solid rgba(176,107,255,.22)}
+</style>
+</helmet>
+<!-- Generic car head-unit bezel (not a recreation of any vendor's system UI) -->
+<div style="width:1040px;height:560px;padding:20px;background:linear-gradient(160deg,#1c1c22,#08080b);border-radius:28px;box-shadow:0 30px 70px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;font-family:'Pixelify Sans',system-ui,sans-serif">
+  <div style="width:960px;height:480px;border-radius:16px;overflow:hidden;position:relative;background:radial-gradient(120% 100% at 50% -10%,#3a1266 0%,#1a0838 45%,#0b0417 100%);color:#f1e9ff;display:flex;flex-direction:column;box-shadow:inset 0 0 0 2px rgba(255,255,255,.05)">
+    <audio ref="{{ audioRef }}" onEnded="{{ onAudioEnded }}" onTimeUpdate="{{ onAudioTime }}"></audio>
+
+    <!-- top status bar -->
+    <div style="flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:12px 20px 6px">
+      <div class="vt" style="font-size:18px;color:#e0d8ff">{{ clockLabel }}</div>
+      <div class="ps" style="font-size:8px;letter-spacing:1px;color:#c79bff">▶ NOVA · SOUND</div>
+      <div class="vt" style="display:flex;align-items:center;gap:6px;font-size:15px;color:#9d8fb8"><span style="width:7px;height:7px;border-radius:50%;background:#38e0d8;box-shadow:0 0 6px #38e0d8;animation:rmpulse 1.8s ease-in-out infinite"></span>{{ platformLabel }}</div>
+    </div>
+
+    <!-- tab strip -->
+    <div style="flex-shrink:0;display:flex;gap:10px;padding:8px 20px 4px">
+      <div onClick="{{ goNowPlaying }}" class="ps rmtile" style="flex:1;text-align:center;padding:14px 10px;font-size:9px;border-radius:{{ tabRadius }};cursor:pointer;background:{{ npTabBg }};color:{{ npTabFg }};border:1px solid {{ npTabBd }}">▶ WIEDERGABE</div>
+      <div onClick="{{ goBrowse }}" class="ps rmtile" style="flex:1;text-align:center;padding:14px 10px;font-size:9px;border-radius:{{ tabRadius }};cursor:pointer;background:{{ brTabBg }};color:{{ brTabFg }};border:1px solid {{ brTabBd }}">▤ BIBLIOTHEK</div>
+      <div onClick="{{ goSplit }}" class="ps rmtile" style="flex:1;text-align:center;padding:14px 10px;font-size:9px;border-radius:{{ tabRadius }};cursor:pointer;background:{{ spTabBg }};color:{{ spTabFg }};border:1px solid {{ spTabBd }}">▦ GETEILTE ANSICHT</div>
+    </div>
+
+    <!-- ============ NOW PLAYING ============ -->
+    <sc-if value="{{ isNowPlaying }}" hint-placeholder-val="{{ true }}">
+    <div style="flex:1;min-height:0;display:flex;align-items:center;gap:28px;padding:10px 28px 20px;animation:rmfade .3s ease">
+      <div style="flex-shrink:0">
+        <sc-if value="{{ conceptVinyl }}" hint-placeholder-val="{{ true }}">
+        <div style="position:relative;width:224px;height:224px">
+          <div ref="{{ discRef }}" style="position:absolute;left:0;top:0;width:224px;height:224px;border-radius:50%;background:repeating-radial-gradient(circle,#160b26 0 5px,#241338 5px 7px);box-shadow:0 0 0 4px rgba(176,107,255,.5),0 0 40px rgba(176,107,255,.45);transform:rotate(0deg)">
+            <img src="{{ current.img }}" style="position:absolute;left:7%;top:7%;width:86%;height:86%;border-radius:50%;object-fit:cover;z-index:1;box-shadow:inset 0 0 0 2px rgba(255,255,255,.3)" />
+            <div style="position:absolute;inset:47%;border-radius:50%;background:#0b0417;box-shadow:0 0 0 2px rgba(255,255,255,.2);z-index:2"></div>
+          </div>
+        </div>
+        </sc-if>
+        <sc-if value="{{ conceptCard }}" hint-placeholder-val="{{ false }}">
+        <div style="width:224px;height:224px;border-radius:18px;overflow:hidden;box-shadow:0 0 34px rgba(176,107,255,.4),inset 0 0 0 1px rgba(255,255,255,.16)">
+          <img src="{{ current.img }}" style="width:100%;height:100%;object-fit:cover;display:block" />
+        </div>
+        </sc-if>
+      </div>
+
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;height:100%;justify-content:center">
+        <div class="ps" style="font-size:7px;color:#c79bff">{{ current.src }} · LÄUFT</div>
+        <div class="ps" style="font-size:22px;line-height:1.35;margin-top:12px;text-shadow:0 0 14px rgba(176,107,255,.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ current.title }}</div>
+        <div class="vt" style="font-size:26px;color:#c79bff;margin-top:8px">{{ current.artist }}</div>
+
+        <div style="margin-top:22px">
+          <div onPointerDown="{{ onScrubDown }}" style="height:10px;border-radius:6px;background:rgba(255,255,255,.14);position:relative;cursor:pointer;touch-action:none"><div style="width:{{ progressPct }};height:100%;background:linear-gradient(90deg,#b06bff,#e64bd4);border-radius:6px;box-shadow:0 0 12px rgba(176,107,255,.8);pointer-events:none"></div></div>
+          <div class="vt" style="display:flex;justify-content:space-between;font-size:17px;color:#9d8fb8;margin-top:8px"><span>{{ curTimeLabel }}</span><span>{{ durTimeLabel }}</span></div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:18px;margin-top:24px">
+          <div onClick="{{ toggleShuffle }}" class="rmtile rmglass" style="width:56px;height:56px;border-radius:{{ btnRadius }};display:flex;align-items:center;justify-content:center;font-size:22px;cursor:pointer;color:{{ shuffleColor }};flex-shrink:0">⤨</div>
+          <div onClick="{{ prev }}" class="rmtile rmglass" style="width:64px;height:64px;border-radius:{{ btnRadius }};display:flex;align-items:center;justify-content:center;font-size:28px;cursor:pointer;flex-shrink:0">⏮</div>
+          <div onClick="{{ toggleStop }}" class="rmtile" style="width:86px;height:86px;border-radius:50%;background:linear-gradient(120deg,#b06bff,#e64bd4);display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 0 30px rgba(176,107,255,.7);flex-shrink:0">
+            <sc-if value="{{ isPlaying }}" hint-placeholder-val="{{ true }}"><div style="display:flex;gap:8px"><div style="width:9px;height:30px;background:#fff"></div><div style="width:9px;height:30px;background:#fff"></div></div></sc-if>
+            <sc-if value="{{ paused }}" hint-placeholder-val="{{ false }}"><div style="width:0;height:0;border-left:26px solid #fff;border-top:17px solid transparent;border-bottom:17px solid transparent;margin-left:7px"></div></sc-if>
+          </div>
+          <div onClick="{{ next }}" class="rmtile rmglass" style="width:64px;height:64px;border-radius:{{ btnRadius }};display:flex;align-items:center;justify-content:center;font-size:28px;cursor:pointer;flex-shrink:0">⏭</div>
+          <div onClick="{{ cycleRepeat }}" class="rmtile rmglass" style="width:56px;height:56px;border-radius:{{ btnRadius }};display:flex;align-items:center;justify-content:center;font-size:21px;cursor:pointer;color:{{ repeatColor }};flex-shrink:0;position:relative">
+            ↻
+            <sc-if value="{{ showRepeatOne }}" hint-placeholder-val="{{ false }}"><div class="ps" style="position:absolute;bottom:3px;right:5px;font-size:7px;color:#e64bd4">1</div></sc-if>
+          </div>
+        </div>
+      </div>
+    </div>
+    </sc-if>
+
+    <!-- ============ BROWSE ============ -->
+    <sc-if value="{{ isBrowse }}" hint-placeholder-val="{{ false }}">
+    <div style="flex:1;min-height:0;display:flex;flex-direction:column;animation:rmfade .3s ease">
+      <div style="flex:1;min-height:0;overflow-y:auto;padding:8px 20px 12px">
+        <div class="ps" style="font-size:8px;color:#9d8fb8;margin:6px 0 10px">◆ PLAYLISTS</div>
+        <div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:6px">
+          <sc-for list="{{ playlists }}" as="p" hint-placeholder-count="4">
+          <div onClick="{{ p.onClick }}" class="rmtile" style="flex:0 0 auto;width:150px;cursor:pointer">
+            <div style="width:150px;height:150px;border-radius:16px;background:{{ p.cover }};display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.16)" class="ps"><span style="font-size:30px;color:#fff;text-shadow:2px 2px 0 rgba(0,0,0,.3)">{{ p.initial }}</span></div>
+            <div style="font-weight:600;font-size:17px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ p.name }}</div>
+          </div>
+          </sc-for>
+        </div>
+
+        <div class="ps" style="font-size:8px;color:#9d8fb8;margin:20px 0 10px">◆ SONGS</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <sc-for list="{{ allSongs }}" as="t" hint-placeholder-count="8">
+          <div onClick="{{ t.onClick }}" class="rmtile rmglass" style="display:flex;align-items:center;gap:12px;border-radius:14px;padding:9px;cursor:pointer">
+            <img src="{{ t.img }}" style="width:56px;height:56px;flex-shrink:0;border-radius:10px;object-fit:cover" />
+            <div style="flex:1;min-width:0">
+              <div style="font-weight:600;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ t.title }}</div>
+              <div class="vt" style="font-size:17px;color:#9d8fb8;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ t.artist }}</div>
+            </div>
+          </div>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+    </sc-if>
+
+    <!-- ============ SPLIT / DASHBOARD VIEW ============ -->
+    <sc-if value="{{ isSplit }}" hint-placeholder-val="{{ false }}">
+    <div style="flex:1;min-height:0;display:flex;gap:14px;padding:8px 20px 18px;animation:rmfade .3s ease">
+      <!-- generic map placeholder (not a real map) -->
+      <div style="flex:1.5;min-width:0;border-radius:16px;position:relative;overflow:hidden;background:linear-gradient(160deg,#1a3a52,#0e2436);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)">
+        <div style="position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.06) 1px,transparent 1px);background-size:38px 38px"></div>
+        <svg style="position:absolute;inset:0;width:100%;height:100%" viewBox="0 0 300 220" preserveAspectRatio="none"><path d="M10 190 C 80 170, 120 90, 180 70 S 270 30, 290 15" stroke="#38e0d8" stroke-width="6" fill="none" stroke-linecap="round" opacity="0.85"/></svg>
+        <div style="position:absolute;left:38%;top:34%;width:16px;height:16px;border-radius:50%;background:#e64bd4;box-shadow:0 0 0 6px rgba(230,75,212,.3)"></div>
+        <div class="vt" style="position:absolute;left:16px;bottom:14px;right:16px;background:rgba(11,4,23,.55);backdrop-filter:blur(4px);border-radius:10px;padding:9px 14px;font-size:18px;color:#fff">Ankunft in 12 Min · 6,4 km</div>
+      </div>
+
+      <!-- widget stack -->
+      <div style="width:300px;flex-shrink:0;display:flex;flex-direction:column;gap:12px;min-height:0">
+        <div class="rmglass" style="border-radius:{{ cardRadius }};padding:14px;display:flex;align-items:center;gap:12px">
+          <div style="width:34px;height:34px;border-radius:9px;background:linear-gradient(120deg,#38e0d8,#1f6fb0);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:16px">➜</div>
+          <div class="vt" style="font-size:18px;color:#fff;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Weiter geradeaus auf Fulton St</div>
+        </div>
+
+        <div class="rmglass" style="border-radius:{{ cardRadius }};padding:14px;flex-shrink:0">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div style="width:40px;height:40px;border-radius:10px;background:{{ current.cover }};flex-shrink:0;display:flex;align-items:center;justify-content:center" class="ps"><span style="font-size:14px;color:#fff">♪</span></div>
+            <div style="flex:1;min-width:0">
+              <div style="font-weight:600;font-size:15px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ current.title }}</div>
+              <div class="vt" style="font-size:15px;color:#9d8fb8;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ current.artist }}</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:center;gap:22px;margin-top:12px">
+            <div onClick="{{ prev }}" style="font-size:22px;cursor:pointer;color:#e0c8ff">⏮</div>
+            <div onClick="{{ toggleStop }}" style="width:42px;height:42px;border-radius:50%;background:linear-gradient(120deg,#b06bff,#e64bd4);display:flex;align-items:center;justify-content:center;cursor:pointer">
+              <sc-if value="{{ isPlaying }}" hint-placeholder-val="{{ true }}"><div style="display:flex;gap:4px"><div style="width:4px;height:14px;background:#fff"></div><div style="width:4px;height:14px;background:#fff"></div></div></sc-if>
+              <sc-if value="{{ paused }}" hint-placeholder-val="{{ false }}"><div style="width:0;height:0;border-left:13px solid #fff;border-top:8px solid transparent;border-bottom:8px solid transparent;margin-left:3px"></div></sc-if>
+            </div>
+            <div onClick="{{ next }}" style="font-size:22px;cursor:pointer;color:#e0c8ff">⏭</div>
+          </div>
+        </div>
+
+        <div class="rmglass" style="border-radius:{{ cardRadius }};padding:14px;flex:1;min-height:0">
+          <div class="ps" style="font-size:7px;color:#9d8fb8">HEUTE</div>
+          <div style="font-weight:600;font-size:16px;color:#fff;margin-top:8px">Team-Workshop</div>
+          <div class="vt" style="font-size:16px;color:#9d8fb8;margin-top:4px">09:00 – 10:00</div>
+        </div>
+      </div>
+    </div>
+    </sc-if>
+
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1040,&quot;height&quot;:560},&quot;playerConcept&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;Vinyl&quot;,&quot;Albumkarte&quot;],&quot;default&quot;:&quot;Vinyl&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Player&quot;,&quot;label&quot;:&quot;Cover-Konzept&quot;}}">
+class Component extends DCLogic {
+  audioEl = React.createRef();
+  discRef = React.createRef();
+  spinTick(){
+    const a=this.audioEl.current, el=this.discRef.current;
+    if(a && el){ el.style.transform = 'rotate('+((a.currentTime*90)%360)+'deg)'; }
+    this._spinRAF = requestAnimationFrame(()=>this.spinTick());
+  }
+  startSpin(){ if(this._spinRAF) return; this.spinTick(); }
+  stopSpin(){ if(this._spinRAF){ cancelAnimationFrame(this._spinRAF); this._spinRAF=null; } }
+  syncSpinOnce(){
+    const a=this.audioEl.current, el=this.discRef.current;
+    if(a && el){ el.style.transform = 'rotate('+((a.currentTime*90)%360)+'deg)'; }
+  }
+  componentDidMount(){
+    const a = this.audioEl.current;
+    if(a){
+      a.pause();
+      const setDur = ()=>{ if(isFinite(a.duration)) this.setState({durTime:a.duration}); };
+      if(a.readyState >= 1) setDur();
+      a.addEventListener('loadedmetadata', setDur);
+      a.addEventListener('durationchange', setDur);
+    }
+    const tick = ()=>{ this.setState({clock:new Date()}); };
+    tick();
+    this._clockT = setInterval(tick, 30000);
+    if(!this.state.current){
+      const all = this.allTracks();
+      const pick = all[Math.floor(Math.random()*all.length)];
+      this.setState({ queue: all, queueIndex: all.indexOf(pick), current: pick, curTime:0, durTime:undefined });
+      if(a){ a.src = pick.audio; }
+    }
+  }
+  componentWillUnmount(){ clearInterval(this._clockT); }
+  syncAudio(playing){
+    const a = this.audioEl.current;
+    if(!a) return;
+    if(playing) a.play().catch(()=>{}); else a.pause();
+  }
+  componentDidUpdate(_,prevState){
+    if(prevState.isPlaying !== this.state.isPlaying) this.syncAudio(this.state.isPlaying);
+    if(prevState.current !== this.state.current && this.state.current){
+      const a = this.audioEl.current;
+      if(a){ a.currentTime = 0; if(this.state.isPlaying) a.play().catch(()=>{}); }
+    }
+  }
+  fmtTime(s){ if(!isFinite(s)) return '0:00'; const m=Math.floor(s/60), r=Math.floor(s%60); return m+':'+(r<10?'0':'')+r; }
+  seekTo(clientX){
+    const a = this.audioEl.current;
+    const bar = this._scrubberEl;
+    if(!a || !bar || !isFinite(a.duration)) return;
+    const rect = bar.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX-rect.left)/rect.width));
+    a.currentTime = pct * a.duration;
+    this.setState({ curTime: a.currentTime });
+  }
+  onScrubDown(e){
+    e.stopPropagation();
+    this._scrubberEl = e.currentTarget;
+    this.seekTo(e.clientX);
+    const mv=(ev)=>this.seekTo(ev.clientX);
+    const up=()=>{ window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up); };
+    window.addEventListener('pointermove',mv);
+    window.addEventListener('pointerup',up);
+  }
+  state = { tab:'nowplaying', current: null, isPlaying:false, shuffle:false, repeat:'off', queue:[], queueIndex:0, clock:new Date() };
+
+  get covers() {
+    return {
+      a:'linear-gradient(135deg,#b06bff,#6a2ec9)', b:'linear-gradient(135deg,#e64bd4,#8a2f9e)',
+      c:'linear-gradient(135deg,#38e0d8,#1f6fb0)', d:'linear-gradient(135deg,#7a5cff,#3a1e8f)',
+      e:'linear-gradient(135deg,#ff7ab0,#b0308a)', f:'linear-gradient(135deg,#5cc6ff,#5a3ce0)',
+      g:'linear-gradient(135deg,#c79bff,#e64bd4)', h:'linear-gradient(135deg,#38e0d8,#7a5cff)',
+    };
+  }
+  srcMeta(s){ return s==='Jellyfin' ? {src:'JELLYFIN'} : {src:'LOKAL'}; }
+  mkTrack(o){
+    const c=this.covers, m=this.srcMeta(o.s);
+    const img = o.slotId ? ('https://picsum.photos/seed/'+o.slotId+'/300/300') : null;
+    return { ...o, cover:c[o.k], src:m.src, img, onClick:()=>this.play(o) };
+  }
+  allTracks(){
+    return [
+      {title:'Neonlichter', artist:'Die Kassetten', k:'g', dur:'3:42', s:'Lokal', audio:'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3', slotId:'song-neonlichter'},
+      {title:'Sommerregen', artist:'Astra Groove', k:'c', dur:'4:05', s:'Jellyfin', audio:'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3', slotId:'song-sommerregen'},
+      {title:'Goldene Stunde', artist:'Velours', k:'a', dur:'3:18', s:'Jellyfin', audio:'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3', slotId:'song-goldenestunde'},
+      {title:'Nachtbus', artist:'Lo-Fi Kollektiv', k:'h', dur:'2:57', s:'Lokal', audio:'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3', slotId:'song-nachtbus'},
+      {title:'Karminrot', artist:'Fauna & Flora', k:'e', dur:'3:51', s:'Jellyfin', audio:'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3', slotId:'song-karminrot'},
+      {title:'Analog Träume', artist:'Kassettendeck', k:'f', dur:'4:22', s:'Lokal', audio:'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3', slotId:'song-analogtraeume'},
+      {title:'Bernstein', artist:'Velours', k:'b', dur:'3:09', s:'Jellyfin', audio:'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3', slotId:'song-bernstein'},
+      {title:'Weite Felder', artist:'Astra Groove', k:'d', dur:'5:01', s:'Jellyfin', audio:'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3', slotId:'song-weitefelder'},
+    ].map(t=>this.mkTrack(t));
+  }
+  playQueue(list, idx){
+    if(!list.length) return;
+    const t = list[idx];
+    const a = this.audioEl.current;
+    if(a){
+      const src = t.audio || 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
+      if(a.src !== src) a.src = src;
+      a.currentTime = 0;
+      a.play().catch(()=>{});
+      this.startSpin();
+    }
+    this.setState({ queue:list, queueIndex:idx, current:t, isPlaying:true, curTime:0, durTime:undefined, tab:'nowplaying' });
+  }
+  play(o){
+    const t = o.cover ? o : this.mkTrack(o);
+    const all = this.allTracks();
+    const idx = all.findIndex(x=>x.title===t.title);
+    const rotated = idx>=0 ? [...all.slice(idx), ...all.slice(0,idx)] : [t, ...all];
+    this.playQueue(rotated, 0);
+  }
+  toggleShuffle(){ this.setState(st=>({shuffle:!st.shuffle})); }
+  cycleRepeat(){ this.setState(st=>({ repeat: st.repeat==='off' ? 'all' : st.repeat==='all' ? 'one' : 'off' })); }
+  stepQueue(dir){
+    const { queue, queueIndex } = this.state;
+    if(!queue.length) return;
+    const idx = (queueIndex+dir+queue.length)%queue.length;
+    this.playQueue(queue, idx);
+  }
+
+  renderVals(){
+    const c = this.covers;
+    const tracks = this.allTracks();
+    const cur = this.state.current;
+    const concept = this.props.playerConcept || 'Vinyl';
+
+    const plData = [
+      {id:'p1', name:'LATE NIGHT TAPES', initial:'L', cover:c.b, songs:['Neonlichter','Sommerregen','Goldene Stunde','Nachtbus','Karminrot']},
+      {id:'p2', name:'SONNTAGSKAFFEE', initial:'S', cover:c.a, songs:['Analog Träume','Bernstein','Weite Felder']},
+      {id:'p3', name:'FOKUS & FILTER', initial:'F', cover:c.h, songs:['Sommerregen','Nachtbus','Karminrot','Bernstein','Weite Felder']},
+      {id:'p4', name:'ROADTRIP 76', initial:'R', cover:c.g, songs:['Neonlichter','Analog Träume','Goldene Stunde']},
+    ];
+
+    return {
+      isNowPlaying: this.state.tab==='nowplaying', isBrowse: this.state.tab==='browse', isSplit: this.state.tab==='split',
+      goNowPlaying: ()=>this.setState({tab:'nowplaying'}),
+      goBrowse: ()=>this.setState({tab:'browse'}),
+      goSplit: ()=>this.setState({tab:'split'}),
+      tabRadius: '12px',
+      btnRadius: '16px',
+      cardRadius: '16px',
+      npTabBg: this.state.tab==='nowplaying' ? 'linear-gradient(120deg,#b06bff,#e64bd4)' : 'rgba(255,255,255,.05)',
+      npTabFg: this.state.tab==='nowplaying' ? '#fff' : '#c79bff',
+      npTabBd: this.state.tab==='nowplaying' ? 'rgba(255,255,255,.3)' : 'rgba(176,107,255,.25)',
+      brTabBg: this.state.tab==='browse' ? 'linear-gradient(120deg,#b06bff,#e64bd4)' : 'rgba(255,255,255,.05)',
+      brTabFg: this.state.tab==='browse' ? '#fff' : '#c79bff',
+      brTabBd: this.state.tab==='browse' ? 'rgba(255,255,255,.3)' : 'rgba(176,107,255,.25)',
+      spTabBg: this.state.tab==='split' ? 'linear-gradient(120deg,#b06bff,#e64bd4)' : 'rgba(255,255,255,.05)',
+      spTabFg: this.state.tab==='split' ? '#fff' : '#c79bff',
+      spTabBd: this.state.tab==='split' ? 'rgba(255,255,255,.3)' : 'rgba(176,107,255,.25)',
+      platformLabel: 'Verbunden mit Auto',
+      clockLabel: this.state.clock.getHours()+':'+String(this.state.clock.getMinutes()).padStart(2,'0'),
+
+      conceptVinyl: concept!=='Albumkarte',
+      conceptCard: concept==='Albumkarte',
+      discRef: this.discRef,
+      current: cur || { title:'Kein Titel', artist:'Wähle einen Song', src:'', img:'https://picsum.photos/seed/rm-placeholder/300/300' },
+      audioRef: this.audioEl,
+      isPlaying: this.state.isPlaying, paused: !this.state.isPlaying,
+      shuffleColor: this.state.shuffle ? '#e64bd4' : '#e0c8ff',
+      repeatColor: this.state.repeat!=='off' ? '#e64bd4' : '#e0c8ff',
+      showRepeatOne: this.state.repeat==='one',
+      toggleShuffle: ()=>this.toggleShuffle(),
+      cycleRepeat: ()=>this.cycleRepeat(),
+      prev: ()=>this.stepQueue(-1),
+      next: ()=>this.stepQueue(1),
+      toggleStop: ()=>{
+        const a=this.audioEl.current;
+        const willPlay = !this.state.isPlaying;
+        if(a){ if(willPlay) a.play().catch(()=>{}); else a.pause(); }
+        if(willPlay) this.startSpin(); else { this.stopSpin(); this.syncSpinOnce(); }
+        this.setState({isPlaying:willPlay});
+      },
+      onScrubDown: (e)=>this.onScrubDown(e),
+      curTimeLabel: this.fmtTime(this.state.curTime||0),
+      durTimeLabel: isFinite(this.state.durTime) ? this.fmtTime(this.state.durTime) : (cur?cur.dur:'0:00'),
+      progressPct: (this.state.durTime ? Math.min(100,(this.state.curTime||0)/this.state.durTime*100) : 0)+'%',
+      onAudioTime: ()=>{
+        const a=this.audioEl.current; if(!a) return;
+        const t=Math.floor(a.currentTime), d=isFinite(a.duration)?Math.floor(a.duration):0;
+        if(t===this._lastT && d===this._lastD) return;
+        this._lastT=t; this._lastD=d;
+        this.setState({curTime:a.currentTime, durTime:a.duration});
+      },
+      onAudioEnded: ()=>{
+        const { repeat, queue, queueIndex } = this.state;
+        if(repeat==='one'){ const a=this.audioEl.current; if(a){ a.currentTime=0; a.play().catch(()=>{}); } return; }
+        if(queue.length<=1){ this.stopSpin(); this.syncSpinOnce(); this.setState({isPlaying:false}); return; }
+        if(repeat==='all' || queueIndex<queue.length-1) this.stepQueue(1);
+        else { this.stopSpin(); this.syncSpinOnce(); this.setState({isPlaying:false}); }
+      },
+
+      playlists: plData.map(p=>({...p, onClick:()=>{
+        const list = p.songs.map(t=>tracks.find(x=>x.title===t)).filter(Boolean);
+        this.playQueue(list.length?list:tracks, 0);
+      }})),
+      allSongs: tracks,
+    };
+  }
+}
+
+</script>
+</body>
+</html>

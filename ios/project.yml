@@ -1,0 +1,46 @@
+name: NovaSound
+options:
+  bundleIdPrefix: com.novasound
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.9"
+    DEVELOPMENT_TEAM: ""            # set your team here to run on device
+    TARGETED_DEVICE_FAMILY: "1,2"   # iPhone + iPad (tablet mode comes later)
+
+targets:
+  NovaSound:
+    type: application
+    platform: iOS
+    sources:
+      - path: NovaSound
+    info:
+      path: NovaSound/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: NOVA · SOUND
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - PressStart2P-Regular.ttf
+          - VT323-Regular.ttf
+          - PixelifySans-Regular.ttf
+        UIBackgroundModes:
+          - audio
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true   # demo streams over http; tighten for prod
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.novasound.app
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
