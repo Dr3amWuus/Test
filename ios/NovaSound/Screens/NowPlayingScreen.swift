@@ -33,6 +33,10 @@ struct NowPlayingScreen: View {
                     Spacer(minLength: 0).frame(maxHeight: 24)
                 }
                 .padding(.horizontal, 22).padding(.vertical, 16)
+                // Without this the VStack hugs its own (short) content and the
+                // ZStack centers it, which on tall/iPad screens reads as a huge
+                // empty band top and bottom.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
     }
