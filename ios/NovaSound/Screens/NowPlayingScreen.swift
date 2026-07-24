@@ -20,9 +20,10 @@ struct NowPlayingScreen: View {
             if let t = store.current {
                 VStack(spacing: 14) {
                     topBar(t)
-                    // Capped so the gap stays a sensible breathing space instead of
-                    // ballooning into a huge empty band on tall/large screens.
-                    Spacer(minLength: 0).frame(maxHeight: 24)
+                    // Flexible on both ends so leftover vertical space is shared
+                    // between "below the header" and "below the buttons" instead
+                    // of all piling up as one dead zone under LISTE/SAVE.
+                    Spacer(minLength: 12)
                     concept(t)
                     titleBlock(t)
                     scrubber
@@ -30,12 +31,9 @@ struct NowPlayingScreen: View {
                     secondaryRow
                     if showQueue { QueuePanel() }
                     if showSave { SavePanel(track: t) }
-                    Spacer(minLength: 0).frame(maxHeight: 24)
+                    Spacer(minLength: 12)
                 }
                 .padding(.horizontal, 22).padding(.vertical, 16)
-                // Without this the VStack hugs its own (short) content and the
-                // ZStack centers it, which on tall/iPad screens reads as a huge
-                // empty band top and bottom.
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
