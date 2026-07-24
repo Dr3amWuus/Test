@@ -5,10 +5,10 @@ import Foundation
 /// `ios/project.yml`.
 enum AppConfig {
     /// Full display name, e.g. shown as the launch wordmark.
-    static let displayName = "NOVA · SOUND"
+    static let displayName = "Zumuly"
 
     /// Wordmark rendered with the "▶" glyph in headers/status bars.
-    static let wordmark = "▶ NOVA · SOUND"
+    static let wordmark = "▶ ZUMULY"
 
     /// Greeting shown on Home (time-of-day aware).
     static var greeting: String {

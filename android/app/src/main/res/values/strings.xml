@@ -1,4 +1,4 @@
 <resources>
     <!-- App name is NOT final. Change here + AppConfig.kt to rename everywhere. -->
-    <string name="app_name">NOVA · SOUND</string>
+    <string name="app_name">Zumuly</string>
 </resources>

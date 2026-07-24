@@ -22,7 +22,7 @@ targets:
     info:
       path: NovaSound/Resources/Info.plist
       properties:
-        CFBundleDisplayName: NOVA · SOUND
+        CFBundleDisplayName: Zumuly
         UILaunchScreen:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations~ipad:

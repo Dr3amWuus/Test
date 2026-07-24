@@ -7,8 +7,8 @@ import java.util.Calendar
  * `res/values/strings.xml` for the launcher label) to rename everywhere.
  */
 object AppConfig {
-    const val DISPLAY_NAME = "NOVA · SOUND"
-    const val WORDMARK = "▶ NOVA · SOUND"
+    const val DISPLAY_NAME = "Zumuly"
+    const val WORDMARK = "▶ ZUMULY"
 
     /** Time-of-day greeting shown on Home. */
     val greeting: String
