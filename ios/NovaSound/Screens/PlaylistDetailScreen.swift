@@ -59,17 +59,17 @@ struct PlaylistDetailScreen: View {
     private var actions: some View {
         HStack(spacing: 12) {
             Button { if let f = tracks.first { store.play(f) } } label: {
-                Text("▶").font(.system(size: 20)).foregroundStyle(.white)
+                Image(systemName: "play.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 54, height: 54).background(Circle().fill(Palette.accentGradient))
             }.buttonStyle(.plain)
             Button {
                 if let f = tracks.first { store.play(f); if !store.shuffle { store.toggleShuffle() } }
             } label: {
-                Text("⤨").font(.system(size: 20)).foregroundStyle(.white)
+                Image(systemName: "shuffle").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 54, height: 54).glass(cornerRadius: 27)
             }.buttonStyle(.plain)
             Button { store.downloadAll(in: store.openPlaylistID) } label: {
-                Text("⇩").font(.system(size: 20)).foregroundStyle(.white)
+                Image(systemName: "arrow.down.circle").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 54, height: 54).glass(cornerRadius: 27)
             }.buttonStyle(.plain)
             Spacer()

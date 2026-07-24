@@ -29,11 +29,11 @@ struct MiniPlayer: View {
                         }.lineLimit(1)
                     }
                     Spacer(minLength: 6)
-                    Button { store.prev() } label: { Text("⏮").font(.system(size: 16)) }
+                    Button { store.prev() } label: { Image(systemName: "backward.end.fill").font(.system(size: 15, weight: .semibold)) }
                     Button { store.togglePlayPause() } label: {
-                        Text(engine.isPlaying ? "⏸" : "▶").font(.system(size: 18))
+                        Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 17, weight: .semibold))
                     }
-                    Button { store.next() } label: { Text("⏭").font(.system(size: 16)) }
+                    Button { store.next() } label: { Image(systemName: "forward.end.fill").font(.system(size: 15, weight: .semibold)) }
                 }
                 .foregroundStyle(.white)
                 .buttonStyle(.plain)

@@ -18,9 +18,11 @@ struct NowPlayingScreen: View {
         ZStack {
             AppBackground()
             if let t = store.current {
-                VStack(spacing: 18) {
+                VStack(spacing: 14) {
                     topBar(t)
-                    Spacer(minLength: 0)
+                    // Capped so the gap stays a sensible breathing space instead of
+                    // ballooning into a huge empty band on tall/large screens.
+                    Spacer(minLength: 0).frame(maxHeight: 24)
                     concept(t)
                     titleBlock(t)
                     scrubber
@@ -28,7 +30,7 @@ struct NowPlayingScreen: View {
                     secondaryRow
                     if showQueue { QueuePanel() }
                     if showSave { SavePanel(track: t) }
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 0).frame(maxHeight: 24)
                 }
                 .padding(.horizontal, 22).padding(.vertical, 16)
             }
@@ -39,7 +41,7 @@ struct NowPlayingScreen: View {
     private func topBar(_ t: Track) -> some View {
         HStack {
             Button { dismiss() } label: {
-                Text("▼").font(.system(size: 18)).foregroundStyle(.white)
+                Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 44, height: 44).glass(cornerRadius: 12)
             }
             Spacer()
@@ -49,7 +51,7 @@ struct NowPlayingScreen: View {
             }
             Spacer()
             Button { store.addRadioToQueue(); showQueue = true } label: {
-                Text("📻").font(.system(size: 16))
+                Image(systemName: "antenna.radiowaves.left.and.right").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 44, height: 44).glass(cornerRadius: 12)
             }
         }
@@ -88,15 +90,16 @@ struct NowPlayingScreen: View {
     // MARK: Transport
     private var transport: some View {
         HStack(spacing: 20) {
-            TransportButton(glyph: "⤨", active: store.shuffle, size: 20) { store.toggleShuffle() }
-            TransportButton(glyph: "⏮", active: false, size: 24) { store.prev() }
+            TransportButton(symbol: "shuffle", active: store.shuffle, size: 20) { store.toggleShuffle() }
+            TransportButton(symbol: "backward.end.fill", active: false, size: 24) { store.prev() }
             Button { store.togglePlayPause() } label: {
-                Text(engine.isPlaying ? "⏸" : "▶").font(.system(size: 30)).foregroundStyle(.white)
+                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 28, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 76, height: 76)
                     .background(Circle().fill(Palette.accentGradient)
                         .shadow(color: Palette.primary.opacity(0.6), radius: 16))
             }.buttonStyle(.plain)
-            TransportButton(glyph: "⏭", active: false, size: 24) { store.next() }
+            TransportButton(symbol: "forward.end.fill", active: false, size: 24) { store.next() }
             RepeatButton()
         }
     }
@@ -125,31 +128,27 @@ struct NowPlayingScreen: View {
 
 /// Circular transport icon button; tints magenta + full opacity when active.
 struct TransportButton: View {
-    let glyph: String
+    let symbol: String
     var active: Bool
     var size: CGFloat
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(glyph).font(.system(size: size))
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold))
                 .foregroundStyle(active ? Palette.magenta : .white)
                 .opacity(active ? 1 : 0.75)
         }.buttonStyle(.plain)
     }
 }
 
-/// Repeat cycle button with a "1" badge in repeat-one mode.
+/// Repeat cycle button — swaps to the dedicated "repeat.1" symbol in repeat-one mode.
 struct RepeatButton: View {
     @EnvironmentObject var store: AppStore
     var body: some View {
         Button { store.cycleRepeat() } label: {
-            ZStack(alignment: .topTrailing) {
-                Text("↻").font(.system(size: 20))
-                    .foregroundStyle(store.repeatMode == .off ? .white.opacity(0.75) : Palette.magenta)
-                if store.repeatMode == .one {
-                    Text("1").font(.ps(7)).foregroundStyle(Palette.magenta).offset(x: 6, y: -4)
-                }
-            }
+            Image(systemName: store.repeatMode == .one ? "repeat.1" : "repeat")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(store.repeatMode == .off ? .white.opacity(0.75) : Palette.magenta)
         }.buttonStyle(.plain)
     }
 }

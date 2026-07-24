@@ -16,23 +16,23 @@ struct VinylView: View {
                 .overlay(Circle().stroke(Palette.primary.opacity(0.5), lineWidth: 6))
                 .overlay(grooves)
                 .overlay(
-                    CoverArt(key: track.coverKey, initial: track.initial, size: 120, corner: 60)
+                    CoverArt(key: track.coverKey, initial: track.initial, size: 150, corner: 75)
                 )
                 .overlay(Circle().fill(.black).frame(width: 12, height: 12)) // spindle
                 .frame(width: 260, height: 260)
                 .rotationEffect(.degrees(angle))
                 .shadow(color: Palette.primary.opacity(0.4), radius: 30)
 
-            // Tonearm
+            // Tonearm — parked off the record when stopped, dropped onto the groove when playing.
             Rectangle().fill(Palette.lilac)
                 .frame(width: 4, height: 110)
                 .overlay(alignment: .bottom, content: {
                     RoundedRectangle(cornerRadius: 3).stroke(Palette.lilac, lineWidth: 2)
                         .frame(width: 14, height: 14)
                 })
-                .rotationEffect(.degrees(spinning ? 18 : 6), anchor: .top)
+                .rotationEffect(.degrees(spinning ? 38 : -28), anchor: .top)
                 .offset(x: 120, y: -70)
-                .animation(.easeInOut(duration: 0.6), value: spinning)
+                .animation(.easeInOut(duration: 0.5), value: spinning)
         }
         .frame(height: 300)
         .onAppear { startSpin() }
@@ -47,9 +47,17 @@ struct VinylView: View {
     }
 
     private func startSpin() {
-        guard spinning else { return }
-        withAnimation(.linear(duration: 4).repeatForever(autoreverses: false)) {
-            angle += 360
+        if spinning {
+            withAnimation(.linear(duration: 4).repeatForever(autoreverses: false)) {
+                angle += 360
+            }
+        } else {
+            // Interrupts the repeating animation and eases to a stop instead of
+            // snapping back — a plain state flip leaves the disc spinning forever
+            // since `repeatForever` never gets cancelled otherwise.
+            withAnimation(.easeOut(duration: 0.6)) {
+                angle += 20
+            }
         }
     }
 }
@@ -93,8 +101,11 @@ struct CassetteView: View {
     }
 
     private func startSpin() {
-        guard spinning else { return }
-        withAnimation(.linear(duration: 3).repeatForever(autoreverses: false)) { angle += 360 }
+        if spinning {
+            withAnimation(.linear(duration: 3).repeatForever(autoreverses: false)) { angle += 360 }
+        } else {
+            withAnimation(.easeOut(duration: 0.6)) { angle += 20 }
+        }
     }
 }
 
