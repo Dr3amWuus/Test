@@ -80,7 +80,7 @@ fun SearchScreen(state: AppState, ui: UiState) {
                     songHits.forEach { t -> TrackRow(t, onTap = { state.recordSearch(); state.play(t) }) }
                     plHits.forEach { p -> PlaylistRow(state, p.id, onTap = { state.recordSearch(); state.openPlaylist(p.id) }) }
                 }
-                else -> EmptyState("◈", "Keine Treffer für „${ui.searchQuery}"")
+                else -> EmptyState("◈", "Keine Treffer für „${ui.searchQuery}“")
             }
             Spacer(Modifier.height(12.dp))
         }

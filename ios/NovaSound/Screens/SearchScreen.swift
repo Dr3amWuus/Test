@@ -100,7 +100,7 @@ struct SearchScreen: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Text("◈").font(.system(size: 40)).foregroundStyle(Palette.textMuted)
-            Text("Keine Treffer für „\(store.searchQuery)"")
+            Text("Keine Treffer für „\(store.searchQuery)“")
                 .font(.vt(17)).foregroundStyle(Palette.textMuted)
         }
         .frame(maxWidth: .infinity).padding(.top, 40)

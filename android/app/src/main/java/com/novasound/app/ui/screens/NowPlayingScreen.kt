@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -143,7 +144,7 @@ fun Scrubber(progress: Float, onSeek: (Float) -> Unit) {
                 detectHorizontalDragGestures { change, _ -> onSeek((change.position.x / size.width).coerceIn(0f, 1f)) }
             }
             .pointerInput(Unit) {
-                androidx.compose.foundation.gestures.detectTapGestures { offset -> onSeek((offset.x / size.width).coerceIn(0f, 1f)) }
+                detectTapGestures { offset -> onSeek((offset.x / size.width).coerceIn(0f, 1f)) }
             },
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -158,7 +159,7 @@ fun Scrubber(progress: Float, onSeek: (Float) -> Unit) {
 private fun VinylConcept(track: Track, spinning: Boolean) {
     val rotation = rememberInfiniteTransition(label = "vinyl")
     val spin by rotation.animateFloat(
-        0f, 360f, infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Restart), label = "a",
+        0f, 360f, infiniteRepeatable(tween(4000, easing = LinearEasing), androidx.compose.animation.core.RepeatMode.Restart), label = "a",
     )
     val angle = if (spinning) spin else 0f
 
@@ -182,7 +183,7 @@ private fun VinylConcept(track: Track, spinning: Boolean) {
 private fun CassetteConcept(track: Track, spinning: Boolean) {
     val rot = rememberInfiniteTransition(label = "tape")
     val spin by rot.animateFloat(
-        0f, 360f, infiniteRepeatable(tween(3000, easing = LinearEasing), RepeatMode.Restart), label = "t",
+        0f, 360f, infiniteRepeatable(tween(3000, easing = LinearEasing), androidx.compose.animation.core.RepeatMode.Restart), label = "t",
     )
     val angle = if (spinning) spin else 0f
 
