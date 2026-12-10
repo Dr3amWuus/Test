@@ -52,7 +52,7 @@ jobs:
           Set-Content fakecb/Program.cs 'System.Console.WriteLine("Running Single/Multi Threads Test"); System.Threading.Thread.Sleep(3000); System.Console.WriteLine(args[0].Contains("Cpu1") ? "CB 123.45 (0.00)" : "CB 1234.56 (0.00)");'
           $dest = Join-Path $env:USERPROFILE "Downloads/Cinebench2024_win_x86_64"
           dotnet publish fakecb/fakecb.csproj -c Release -r win-x64 --self-contained false -o $dest
-          $out = & dotnet selftest/RigCheck.dll --selftest --only "Cinebench" | Out-String
+          $out = & dotnet selftest/RigCheck.dll --selftest --only "Cinebench" --step-seconds 40 | Out-String
           Write-Output $out
           if ($out -notmatch "Multi-Core: 1235 Punkte" -or $out -notmatch "Single-Core: 123 Punkte") { Write-Error "Cinebench scores not read"; exit 1 }
           if ($out -notmatch "Cinebench 2024") { Write-Error "Cinebench version not detected"; exit 1 }
