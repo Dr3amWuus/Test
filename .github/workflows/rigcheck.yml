@@ -44,6 +44,19 @@ jobs:
           & dotnet selftest/RigCheck.dll --selftest --only "GPU" --step-seconds 20
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      - name: Cinebench integration (fake Cinebench.exe that prints scores like the real one)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path fakecb | Out-Null
+          Set-Content fakecb/fakecb.csproj '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><AssemblyName>Cinebench</AssemblyName></PropertyGroup></Project>'
+          Set-Content fakecb/Program.cs 'System.Console.WriteLine("Running Single/Multi Threads Test"); System.Threading.Thread.Sleep(3000); System.Console.WriteLine(args[0].Contains("Cpu1") ? "CB 123.45 (0.00)" : "CB 1234.56 (0.00)");'
+          $dest = Join-Path $env:USERPROFILE "Downloads/Cinebench2024_win_x86_64"
+          dotnet publish fakecb/fakecb.csproj -c Release -r win-x64 --self-contained false -o $dest
+          $out = & dotnet selftest/RigCheck.dll --selftest --only "Cinebench" | Out-String
+          Write-Output $out
+          if ($out -notmatch "Multi-Core: 1235 Punkte" -or $out -notmatch "Single-Core: 123 Punkte") { Write-Error "Cinebench scores not read"; exit 1 }
+          if ($out -notmatch "Cinebench 2024") { Write-Error "Cinebench version not detected"; exit 1 }
+
       - name: Complete check self test (shortened) + PDF report via Edge
         shell: pwsh
         run: |

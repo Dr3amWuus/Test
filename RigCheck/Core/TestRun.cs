@@ -251,6 +251,8 @@ public sealed class TestRun
             samples.Add(new Remote.BenchmarkSample { Kind = "cpu", Model = Hardware.SystemInfo.CpuName, Score = Math.Round(cb.Score), RunId = Id, PcId = MachineId.Value, PcName = Environment.MachineName, Customer = Customer });
         if (AllTests.OfType<Tests.GpuStressTest>().FirstOrDefault(g => g.StopAfterSeconds > 0 && g.AverageGflops > 0) is { } gb)
             samples.Add(new Remote.BenchmarkSample { Kind = "gpu", Model = gb.AdapterName, Score = Math.Round(gb.AverageGflops), RunId = Id, PcId = MachineId.Value, PcName = Environment.MachineName, Customer = Customer });
+        if (AllTests.OfType<Tests.CinebenchTest>().FirstOrDefault(c => c.MultiScore > 0) is { } cbt)
+            samples.Add(new Remote.BenchmarkSample { Kind = "cinebench-" + cbt.Version.ToLowerInvariant(), Model = Hardware.SystemInfo.CpuName, Score = Math.Round(cbt.MultiScore), RunId = Id, PcId = MachineId.Value, PcName = Environment.MachineName, Customer = Customer });
         foreach (var smp in samples)
         {
             Remote.BenchmarkComparison? cmp = null;

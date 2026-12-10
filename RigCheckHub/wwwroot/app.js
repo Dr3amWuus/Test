@@ -349,7 +349,7 @@ function renderMore() {
   api('api/benchmarks').then(list => {
     const el = $('#bench'); if (!el) return;
     el.innerHTML = !list.length ? '<div class="sub" style="white-space:normal">Noch keine Messungen. Jeder Komplettcheck speichert die Benchmark-Werte – ab der zweiten gleichen CPU/GPU vergleicht RigCheck automatisch und warnt bei deutlich zu wenig Leistung.</div>'
-      : `<table class="bt"><tr><th>Modell</th><th class="n">Anzahl</th><th class="n">Ø</th><th class="n">Beste</th></tr>${list.map(b => `<tr><td>${esc(b.model)}<div class="sub">${b.kind === 'cpu' ? 'CPU · Punkte' : 'GPU · GFLOPS'}</div></td><td class="n">${b.count}</td><td class="n">${num(b.median)}</td><td class="n">${num(b.best)}</td></tr>`).join('')}</table>`;
+      : `<table class="bt"><tr><th>Modell</th><th class="n">Anzahl</th><th class="n">Ø</th><th class="n">Beste</th></tr>${list.map(b => `<tr><td>${esc(b.model)}<div class="sub">${b.kind === 'cpu' ? 'CPU · RigCheck-Punkte' : b.kind.startsWith('cinebench') ? ('Cinebench ' + b.kind.slice(10).toUpperCase() + ' · Multi-Core').replace('  ', ' ') : 'GPU · GFLOPS'}</div></td><td class="n">${b.count}</td><td class="n">${num(b.median)}</td><td class="n">${num(b.best)}</td></tr>`).join('')}</table>`;
   }).catch(() => {});
   $('#testnotify').onclick = async () => {
     $('#notifyres').textContent = 'Sende …';

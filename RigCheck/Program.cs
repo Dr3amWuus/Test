@@ -98,6 +98,8 @@ public static class Program
                 ("RAM 20%", () => new RamStressTest { PercentOfFree = 20 }),
                 ("Disk 1GB", () => new DiskStressTest { Drive = Path.GetTempPath(), SizeGb = 1 }),
             };
+            if (Cinebench.Find() is { } cbExe)
+                tests.Add(("Cinebench", () => new CinebenchTest { ExePath = cbExe }));
             // GPU tests on the first adapter (on CI: software renderer via RIGCHECK_ALLOW_WARP=1).
             if (SystemInfo.Gpus.FirstOrDefault() is { } g0)
             {

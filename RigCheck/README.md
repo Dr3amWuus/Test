@@ -12,17 +12,18 @@ Alle Tests laufen nacheinander, danach wird automatisch ein **Gesamtbericht als 
 | # | Schritt | Standard | Schnell | Gründlich |
 |---|---|---|---|---|
 | 1 | Leerlauf-Messung (Ausgangstemperaturen) | 2 min | 1 min | 3 min |
-| 2 | CPU-Benchmark (Punkte, Single/Multi) | auto ~40 s | | |
-| 3 | GPU-Benchmark (GFLOPS) | auto ~45 s | | |
-| 4 | Datenträger-Schnelltest (MB/s, Datenprüfung) | auto ~1 min | | |
-| 5 | CPU – Volllast | 30 min | 10 | 60 |
-| 6 | CPU – Kern-Zyklus | 15 min | 5 | 30 |
-| 7 | Arbeitsspeicher | 30 min | 10 | 60 |
-| 8 | CPU + Arbeitsspeicher | 20 min | 5 | 30 |
-| 9 | Grafikkarte – Rechenlast | 30 min | 10 | 60 |
-| 10 | Grafikkarte – 3D-Last (wie ein Spiel, mit Bildfehler-Prüfung) | 15 min | 5 | 30 |
-| 11 | Grafikkarte – VRAM | 10 min | 5 | 20 |
-| 12 | CPU + GPU (Netzteil) | 30 min | 10 | 60 |
+| 2 | CPU-Benchmark (RigCheck-Punkte, Single/Multi) | auto ~40 s | | |
+| 3 | **Cinebench** Multi + Single (nur wenn auf dem PC vorhanden) | auto ~6 min | | |
+| 4 | GPU-Benchmark (GFLOPS) | auto ~45 s | | |
+| 5 | Datenträger-Schnelltest (MB/s, Datenprüfung) | auto ~1 min | | |
+| 6 | CPU – Volllast | 30 min | 10 | 60 |
+| 7 | CPU – Kern-Zyklus | 15 min | 5 | 30 |
+| 8 | Arbeitsspeicher | 30 min | 10 | 60 |
+| 9 | CPU + Arbeitsspeicher | 20 min | 5 | 30 |
+| 10 | Grafikkarte – Rechenlast | 30 min | 10 | 60 |
+| 11 | Grafikkarte – 3D-Last (wie ein Spiel, mit Bildfehler-Prüfung) | 15 min | 5 | 30 |
+| 12 | Grafikkarte – VRAM | 10 min | 5 | 20 |
+| 13 | CPU + GPU (Netzteil) | 30 min | 10 | 60 |
 
 Jeder Schritt lässt sich abwählen und in der Dauer anpassen (wird gespeichert). Zwischen den Schritten gibt es
 eine kurze Abkühlpause. Nach einem Fehler läuft der Check standardmäßig weiter, damit der Bericht alles zeigt.
@@ -31,6 +32,12 @@ eine kurze Abkühlpause. Nach einem Fehler läuft der Check standardmäßig weit
 Leistung, Benchmark-Punkte, Datenträger-MB/s), Systemdaten inkl. RAM-Module, Testübersicht mit Maximalwerten pro
 Test, Details, Verlaufsdiagramme, alle Sensoren (min/Ø/max), Fehler und Protokoll. Der Speicherort ist frei
 wählbar, z. B. der **Paperless-Eingangsordner**. Das PDF wird mit dem in Windows enthaltenen Microsoft Edge erzeugt.
+
+**Cinebench:** RigCheck darf Cinebench nicht mitliefern (Lizenz von Maxon), nutzt es aber automatisch, wenn es da ist.
+Einfach Cinebench kostenlos bei <https://www.maxon.net/de/cinebench> laden, entpacken bzw. installieren und **einmal von Hand
+starten** (Lizenz bestätigen). RigCheck sucht es in Downloads, auf dem Desktop, unter „Programme“ und neben `RigCheck.exe`
+(ideal für den USB-Stick) – oder über „Cinebench.exe wählen …“ im Komplettcheck. Die Punkte stehen im Bericht und werden
+pro CPU-Modell und Cinebench-Version verglichen.
 
 ## Automatische Auswertung (Ampel)
 

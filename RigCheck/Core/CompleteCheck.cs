@@ -17,10 +17,14 @@ public sealed record CheckStepInfo(string Key, string Name, string Description, 
 /// <summary>The "complete check": every common test once, one after the other, with one combined report.</summary>
 public static class CompleteCheck
 {
+    /// <summary>Cinebench.exe chosen by the user (settings); otherwise it is searched automatically.</summary>
+    public static string? CinebenchPath { get; set; }
+
     public static readonly CheckStepInfo[] Steps =
     {
         new("idle",     "Leerlauf-Messung",          "Temperaturen ohne Last (Ausgangswerte)",                         true,  1,  2,  3),
-        new("cpubench", "CPU-Benchmark",             "Punktzahl Single-/Multi-Core (ersetzt Cinebench)",               false, 0,  0,  0),
+        new("cpubench", "CPU-Benchmark",             "Punktzahl Single-/Multi-Core (RigCheck-Punkte)",                 false, 0,  0,  0),
+        new("cinebench","Cinebench",                 "Maxon Cinebench Multi-/Single-Core (nur wenn auf dem PC vorhanden)", false, 0, 0,  0),
         new("gpubench", "GPU-Benchmark",             "Rechenleistung der Grafikkarte",                                 false, 0,  0,  0),
         new("disk",     "Datenträger-Schnelltest",   "Lesen/Schreiben mit Datenprüfung, MB/s (2 GB)",                  false, 0,  0,  0),
         new("cpu",      "CPU – Volllast",            "Alle Kerne, AVX/FMA, maximale Hitze und Stromaufnahme",          true,  10, 30, 60),
@@ -56,6 +60,7 @@ public static class CompleteCheck
     public static TimeSpan Estimate(CheckStepInfo info, CheckStepConfig cfg) => info.Key switch
     {
         "cpubench" => TimeSpan.FromSeconds(40),
+        "cinebench" => TimeSpan.FromMinutes(6),
         "gpubench" => TimeSpan.FromSeconds(45),
         "disk" => TimeSpan.FromSeconds(60),
         _ => TimeSpan.FromMinutes(Math.Max(1, cfg.Minutes)),
@@ -80,6 +85,7 @@ public static class CompleteCheck
                 "cpubench" => () => new StressTest[] { new CpuBenchmark() },
                 "gpubench" => () => Gpu(GpuTestMode.Compute, 30) is { } g ? new StressTest[] { g } : null,
                 "disk" => () => new StressTest[] { new DiskStressTest { Drive = drive, SizeGb = 2, MaxPasses = 1 } },
+                "cinebench" => () => Cinebench.Find(CinebenchPath) is { } cb ? new StressTest[] { new CinebenchTest { ExePath = cb } } : null,
                 "cpu" => () => new StressTest[] { new CpuStressTest() },
                 "cores" => () => new StressTest[]
                 {

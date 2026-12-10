@@ -195,6 +195,8 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
             var mt = bench.Results.FirstOrDefault(r => r.name.StartsWith("FP Multi"));
             if (st.value > 0) tiles.Add(($"{N(st.value, "0.0")} / {N(mt.value, "0")}", "GFLOPS Single / Multi"));
         }
+        if (run.AllTests.OfType<CinebenchTest>().FirstOrDefault(c => c.MultiScore > 0) is { } cbt)
+            tiles.Add(($"{N(cbt.MultiScore, "0")}{(cbt.SingleScore > 0 ? $" / {N(cbt.SingleScore, "0")}" : "")}", $"Cinebench {cbt.Version} Multi{(cbt.SingleScore > 0 ? " / Single" : "")}"));
         var gpuBench = run.AllTests.OfType<GpuStressTest>().FirstOrDefault(g => g.StopAfterSeconds > 0 && g.AverageGflops > 0)
                        ?? run.AllTests.OfType<GpuStressTest>().FirstOrDefault(g => g.AverageGflops > 0);
         if (gpuBench != null) tiles.Add(($"{N(gpuBench.AverageGflops, "0")}", "GPU-Rechenleistung (GFLOPS)"));

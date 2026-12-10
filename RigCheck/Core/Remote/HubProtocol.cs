@@ -162,6 +162,12 @@ public sealed class BenchmarkComparison
 
 public static class BenchmarkMath
 {
+    /// <summary>Valid benchmark kinds: "cpu", "gpu", "cinebench-&lt;version&gt;" (e.g. cinebench-2024).</summary>
+    public static bool ValidKind(string? kind) => kind is "cpu" or "gpu" || (kind != null && System.Text.RegularExpressions.Regex.IsMatch(kind, "^cinebench-(r\\d{2}|20\\d{2}|)$"));
+
+    /// <summary>"cinebench-2024" → "2024", "cinebench-r23" → "R23".</summary>
+    public static string KindVersion(string kind) => kind.StartsWith("cinebench-") ? kind["cinebench-".Length..].ToUpperInvariant() : "";
+
     public static string NormalizeModel(string model)
     {
         var s = model.Replace("(R)", "").Replace("(TM)", "").Replace("(tm)", "").Replace(" CPU", "");

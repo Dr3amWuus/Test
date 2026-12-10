@@ -111,6 +111,7 @@ public sealed class MainWindow : Window
     public MainWindow(SensorHub hub, bool startTimer = true)
     {
         _hub = hub;
+        CompleteCheck.CinebenchPath = _cfg.CinebenchPath;
         Title = "RigCheck – PC-Stabilitätstest";
         Width = 1440; Height = 900; MinWidth = 1150; MinHeight = 720;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -565,6 +566,7 @@ public sealed class MainWindow : Window
                 },
                 top, grid,
                 new Border { Margin = new Thickness(0, 4, 0, 0), Child = _checkContinue },
+                CinebenchRow(),
             },
         };
         // select the matching preset label
@@ -857,6 +859,56 @@ public sealed class MainWindow : Window
             _hubState.Text = "Nicht verbunden: " + c.LastError;
             _hubState.Foreground = Palette.Orange;
         }
+    }
+
+    // =====================================================================  Cinebench
+
+    private TextBlock _cbText = null!;
+
+    private Control CinebenchRow()
+    {
+        _cbText = new TextBlock { FontSize = 12, Foreground = Palette.Muted, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 640 };
+        var choose = new Button { Content = "Cinebench.exe wählen …", FontSize = 12, Padding = new Thickness(10, 4), VerticalAlignment = VerticalAlignment.Center };
+        choose.Click += async (_, _) => await ChooseCinebenchAsync();
+        var search = new Button { Content = "Neu suchen", FontSize = 12, Padding = new Thickness(10, 4), VerticalAlignment = VerticalAlignment.Center };
+        search.Click += (_, _) => { _cfg.CinebenchPath = ""; _cfg.Save(); CompleteCheck.CinebenchPath = null; UpdateCinebenchText(refresh: true); };
+        UpdateCinebenchText(refresh: false);
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 8, 0, 0), Children = { _cbText, choose, search } };
+    }
+
+    private void UpdateCinebenchText(bool refresh)
+    {
+        var path = Cinebench.Find(CompleteCheck.CinebenchPath, refresh);
+        if (path != null)
+        {
+            _cbText.Text = $"✓ Cinebench {Cinebench.VersionOf(path)} gefunden: {path}";
+            _cbText.Foreground = Palette.Muted;
+        }
+        else
+        {
+            _cbText.Text = "Cinebench nicht gefunden – kostenlos bei maxon.net laden und entpacken (Downloads, Desktop oder neben RigCheck.exe). Ohne Cinebench wird der Schritt übersprungen.";
+            _cbText.Foreground = Palette.Muted;
+        }
+    }
+
+    private async Task ChooseCinebenchAsync()
+    {
+        try
+        {
+            var res = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Cinebench.exe auswählen", AllowMultiple = false,
+                FileTypeFilter = new[] { new FilePickerFileType("Cinebench") { Patterns = new[] { "Cinebench*.exe" } } },
+            });
+            if (res.Count > 0 && res[0].TryGetLocalPath() is string path)
+            {
+                _cfg.CinebenchPath = path;
+                _cfg.Save();
+                CompleteCheck.CinebenchPath = path;
+                UpdateCinebenchText(refresh: false);
+            }
+        }
+        catch (Exception ex) { _cbText.Text = "Datei konnte nicht gewählt werden: " + ex.Message; }
     }
 
     private async Task ChooseFolderAsync()

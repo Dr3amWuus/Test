@@ -132,7 +132,7 @@ app.MapPost("/api/pcs/{id}/command", (string id, HubCommand cmd) =>
 });
 
 app.MapPost("/api/benchmark", (BenchmarkSample s) =>
-    string.IsNullOrWhiteSpace(s.Model) || s.Score <= 0 || s.Kind is not ("cpu" or "gpu") ? Results.BadRequest() : Results.Json(store.AddBenchmark(s)));
+    string.IsNullOrWhiteSpace(s.Model) || s.Score <= 0 || !BenchmarkMath.ValidKind(s.Kind) ? Results.BadRequest() : Results.Json(store.AddBenchmark(s)));
 
 app.MapGet("/api/benchmarks", () => Results.Json(store.BenchmarkSummary()));
 

@@ -43,14 +43,15 @@ public static class Assessment
         // ---- benchmarks ----
         foreach (var (s, c) in run.Benchmarks)
         {
-            string what = s.Kind == "cpu" ? "CPU-Benchmark" : "GPU-Benchmark";
-            string unit = s.Kind == "cpu" ? "Punkte" : "GFLOPS";
+            bool cpuKind = s.Kind == "cpu" || s.Kind.StartsWith("cinebench");
+            string what = s.Kind == "cpu" ? "CPU-Benchmark" : s.Kind.StartsWith("cinebench") ? $"Cinebench {Remote.BenchmarkMath.KindVersion(s.Kind)} Multi-Core".Replace("  ", " ") : "GPU-Benchmark";
+            string unit = cpuKind ? "Punkte" : "GFLOPS";
             if (c == null || c.Count == 0)
                 f.Add(new Finding(Severity.Ok, "Leistung", $"{what}: {s.Score:0} {unit}", "Erste Messung für dieses Modell – als Vergleichswert gespeichert."));
             else if (c.Ratio < 0.85)
                 f.Add(new Finding(Severity.Warning, "Leistung", $"{what} {(1 - c.Ratio) * 100:0} % unter dem Durchschnitt",
                     $"{s.Score:0} {unit}, Ø von {c.Count} Messung(en) mit {BenchmarkMath.NormalizeModel(s.Model)}: {c.Median:0}. " +
-                    (s.Kind == "cpu" ? "Power-Limits im BIOS, Kühlung, Energiesparplan und RAM-Konfiguration prüfen." : "Kühlung, Stromanschlüsse, PCIe-Anbindung und Treiber prüfen.")));
+                    (cpuKind ? "Power-Limits im BIOS, Kühlung, Energiesparplan und RAM-Konfiguration prüfen." : "Kühlung, Stromanschlüsse, PCIe-Anbindung und Treiber prüfen.")));
             else
                 f.Add(new Finding(Severity.Ok, "Leistung", $"{what}: {s.Score:0} {unit} ({c.Ratio * 100:0} % vom Durchschnitt)",
                     $"Verglichen mit {c.Count} Messung(en) mit {BenchmarkMath.NormalizeModel(s.Model)} (Ø {c.Median:0}, bester Wert {c.Best:0})."));

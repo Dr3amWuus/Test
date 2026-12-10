@@ -32,6 +32,8 @@ public sealed class AppSettings
     public Dictionary<string, string> PcNames { get; set; } = new();
     /// <summary>Single tests are hidden behind "Einzeltests" in the sidebar unless expanded.</summary>
     public bool ShowSingleTests { get; set; }
+    /// <summary>Path of Cinebench.exe (empty = search automatically).</summary>
+    public string CinebenchPath { get; set; } = "";
 
     /// <summary>Stable id of this PC (derived from the Windows installation, never stored – the settings may travel on a USB stick).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
