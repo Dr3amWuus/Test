@@ -195,7 +195,7 @@ public sealed class MainWindow : Window
             Margin = new Thickness(22, 0, 0, 18),
             Children =
             {
-                new TextBlock { Inlines = { new Avalonia.Controls.Documents.Run("Rig") { Foreground = Palette.Text }, new Avalonia.Controls.Documents.Run("Check") { Foreground = Palette.Accent } }, FontSize = 26, FontWeight = FontWeight.Bold },
+                new TextBlock { Inlines = new Avalonia.Controls.Documents.InlineCollection { new Avalonia.Controls.Documents.Run("Rig") { Foreground = Palette.Text }, new Avalonia.Controls.Documents.Run("Check") { Foreground = Palette.Accent } }, FontSize = 26, FontWeight = FontWeight.Bold },
                 Label("Stabilität · Stresstest · Benchmark", 11.5),
             },
         });

@@ -22,7 +22,7 @@ public static class GpuDevice
             using (adapter)
             {
                 var d = adapter.Description1;
-                if ((d.Flags & AdapterFlags.Software) != 0) continue;
+                if ((d.Flags & AdapterFlags.Software) != 0 || d.VendorId == 0x1414) continue; // skip WARP / Basic Render Driver
                 list.Add(new GpuAdapterInfo((int)i, d.Description.Trim(), (ulong)(nuint)d.DedicatedVideoMemory, d.VendorId));
             }
         }
