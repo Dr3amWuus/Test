@@ -25,7 +25,8 @@ public sealed class LhmSensorProvider : ISensorProvider
         if (!SystemInfo.IsAdministrator)
             Hint = "RigCheck läuft ohne Administratorrechte – CPU-Temperaturen und Spannungen fehlen eventuell.";
         else if (!SystemInfo.PawnIoInstalled)
-            Hint = "Für CPU-Temperatur/Leistung den kostenlosen Treiber „PawnIO“ installieren (pawnio.eu) und RigCheck neu starten.";
+            Hint = "Für CPU-Temperatur/Leistung den kostenlosen Treiber „PawnIO“ installieren (pawnio.eu) und RigCheck neu starten. " +
+                   "Tipp: Liegt die PawnIO-Setupdatei neben RigCheck.exe (z. B. auf dem USB-Stick), bietet RigCheck die Installation beim Start an.";
     }
 
     private static HwKind KindOf(HardwareType t) => t switch

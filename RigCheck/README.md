@@ -104,6 +104,8 @@ In RigCheck: rechte Spalte → **Fernüberwachung (Handy)** → Server-Adresse, 
 - RigCheck fragt beim Start nach **Administratorrechten**, die zum Auslesen von CPU-Temperatur und Spannungen nötig sind.
 - Für CPU-Temperaturen nutzt die Sensorbibliothek (LibreHardwareMonitor) den kostenlosen, signierten Treiber
   **PawnIO** (<https://pawnio.eu>). Ist er nicht installiert, zeigt RigCheck einen Hinweis an; GPU-Werte funktionieren auch ohne.
+  **Tipp für den USB-Stick:** Die PawnIO-Setupdatei (z. B. `PawnIO_setup.exe`) einfach neben `RigCheck.exe` legen. Fehlt der
+  Treiber auf einem PC, fragt RigCheck beim Start „Jetzt installieren?“ und installiert ihn mit einem Klick – ohne Neustart.
 - Windows SmartScreen kann beim ersten Start warnen, da die exe nicht signiert ist („Weitere Informationen“ → „Trotzdem ausführen“).
 
 ## Bauen

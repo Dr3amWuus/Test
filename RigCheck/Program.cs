@@ -14,6 +14,8 @@ public static class Program
         if (args.Contains("--selftest")) return SelfTest(args);
         if (args.Contains("--screenshot")) return UI.Screenshot.Run(args);
         if (OperatingSystem.IsWindows() && !SystemInfo.IsAdministrator && !args.Contains("--no-admin") && TryRestartElevated(args)) return 0;
+        // PawnIO setup next to RigCheck.exe (USB stick)? Offer to install it before the sensors are opened.
+        if (OperatingSystem.IsWindows()) PawnIoSetup.OfferInstall();
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
