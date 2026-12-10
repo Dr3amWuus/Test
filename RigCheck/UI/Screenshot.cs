@@ -33,12 +33,16 @@ public static class Screenshot
         var w = new MainWindow(hub, startTimer: false) { Width = 1440, Height = int.Parse(Arg("--height", "900")) };
         w.Show();
         w.SelectPage(page);
+        if (Arg("--chart-range", "") is { Length: > 0 } range) w.SetChartRange(range);
+        if (int.TryParse(Arg("--big-chart", ""), out int big)) w.EnlargeChart(big);
         if (runSeconds > 0)
         {
             w.StartOrStop();
             var end = DateTime.Now.AddSeconds(runSeconds);
+            int n = 0;
             while (DateTime.Now < end)
             {
+                if (++n % 4 == 0) hub.SampleOnce();
                 Dispatcher.UIThread.RunJobs();
                 w.Tick(force: true);
                 Thread.Sleep(250);

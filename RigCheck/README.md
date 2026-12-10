@@ -73,7 +73,10 @@ Am Ende jedes Laufs bewertet RigCheck das Ergebnis selbst: **Grün** = in Ordnun
 
 Außerdem:
 
-- **Live-Diagramme** für CPU-Temperatur, -Leistung, -Takt, GPU-Temperatur/Hotspot, GPU-Leistung, Auslastung
+- **Live-Diagramme** für CPU-Temperatur, -Leistung, -Takt, GPU-Temperatur/Hotspot, GPU-Leistung, Auslastung –
+  umschaltbar: *Live (30 s)* läuft flüssig durch, *5 Minuten*, *Gesamter Test* für den Langzeitverlauf.
+  Ein Klick auf ein Diagramm zeigt es groß an.
+- **Anpassbares Layout:** Trennlinien zwischen Diagrammen und Protokoll sowie zur rechten Spalte lassen sich ziehen (wird gespeichert)
 - **Sensor-Übersicht** mit allen Werten (aktuell / min / Ø / max), z. B. Spannungen und Lüfter
 - **Sicherheitsabschaltung** bei einstellbarer CPU-/GPU-Temperatur
 - **PDF-Bericht** auch für jeden Einzeltest (Standard-Speicherort `Dokumente\RigCheck\Berichte`, änderbar)

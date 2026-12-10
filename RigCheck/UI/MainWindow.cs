@@ -123,7 +123,7 @@ public sealed class MainWindow : Window
         }
         catch { }
 
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("230,*,330") };
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions($"230,*,8,{Math.Clamp(_cfg.RightWidth, 280, 600).ToString(System.Globalization.CultureInfo.InvariantCulture)}") };
         var side = BuildSidebar();
         root.Children.Add(side);
 
@@ -131,12 +131,20 @@ public sealed class MainWindow : Window
         _sensorsPage = BuildSensorsPage();
         _logPage = BuildLogPage();
         BuildSettingsPages();
-        var main = new Border { Padding = new Thickness(18, 18, 9, 18), Child = _content };
+        var main = new Border { Padding = new Thickness(18, 18, 1, 18), Child = _content };
         Grid.SetColumn(main, 1);
         root.Children.Add(main);
 
+        // drag the line between the main area and the right column to change its width
+        var vSplit = new GridSplitter { ResizeDirection = GridResizeDirection.Columns, Background = Brushes.Transparent, Width = 8 };
+        vSplit.DragCompleted += (_, _) => { _cfg.RightWidth = root.ColumnDefinitions[3].ActualWidth; _cfg.Save(); };
+        Grid.SetColumn(vSplit, 2);
+        root.Children.Add(vSplit);
+        root.ColumnDefinitions[3].MinWidth = 280;
+        root.ColumnDefinitions[3].MaxWidth = 600;
+
         var panel = BuildControlPanel();
-        Grid.SetColumn(panel, 2);
+        Grid.SetColumn(panel, 3);
         root.Children.Add(panel);
 
         Content = root;
@@ -145,6 +153,14 @@ public sealed class MainWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _timer.Tick += (_, _) => Tick();
         if (startTimer) _timer.Start();
+        // smooth scrolling of the live charts (only redraws, no new data)
+        _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        _animTimer.Tick += (_, _) =>
+        {
+            if (_cfg.ChartRange == "run" || _content.Content != _shell || WindowState == WindowState.Minimized) return;
+            foreach (var c in _charts) if (c.IsVisible) c.InvalidateVisual();
+        };
+        if (startTimer) _animTimer.Start();
         Tick(force: true);
 
         Closing += (_, e) =>
@@ -153,6 +169,7 @@ public sealed class MainWindow : Window
             _cfg.Technician = _technician.Text ?? "";
             _cfg.Save();
             _timer.Stop();
+            _animTimer.Stop();
         };
         Closed += (_, _) => { _hubClient?.Dispose(); _hub.Dispose(); };
     }
@@ -293,18 +310,46 @@ public sealed class MainWindow : Window
 
     // =====================================================================  shell with charts + log
 
+    private DispatcherTimer _animTimer = null!;
+    private UniformGrid _chartGrid = null!;
+    private LineChart? _bigChart;
+    private readonly List<(string key, ToggleButton btn)> _rangeButtons = new();
+
     private Control BuildShell()
     {
-        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,130"), RowSpacing = 14 };
-        grid.Children.Add(Card(_settingsHost, new Thickness(20, 16)));
+        double logH = Math.Clamp(_cfg.LogHeight, 60, 900);
+        var grid = new Grid { RowDefinitions = new RowDefinitions($"Auto,Auto,*,10,{logH.ToString(System.Globalization.CultureInfo.InvariantCulture)}") };
+        grid.Children.Add(new Border { Margin = new Thickness(0, 0, 0, 10), Child = Card(_settingsHost, new Thickness(20, 16)) });
 
-        var charts = new UniformGrid { Columns = 3, Rows = 2, MinHeight = 260 };
+        // time range of the charts
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 0, 8) };
+        bar.Children.Add(new TextBlock { Text = "Diagramme:", Foreground = Palette.Muted, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+        foreach (var (key, label, tip) in new[]
+        {
+            ("live", "Live (30 s)", "Die letzten 30 Sekunden, laufen flüssig durch"),
+            ("5min", "5 Minuten", "Die letzten 5 Minuten"),
+            ("run", "Gesamter Test", "Der ganze laufende bzw. letzte Test – gut für den Langzeit-Verlauf"),
+        })
+        {
+            var b = new ToggleButton { Content = label, FontSize = 12, Padding = new Thickness(12, 4), MinHeight = 0 };
+            ToolTip.SetTip(b, tip);
+            b.Click += (_, _) => SetChartRange(key);
+            _rangeButtons.Add((key, b));
+            bar.Children.Add(b);
+        }
+        bar.Children.Add(new TextBlock { Text = "· Diagramm anklicken = groß", Foreground = Palette.Muted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
+        Grid.SetRow(bar, 1);
+        grid.Children.Add(bar);
+
+        _chartGrid = new UniformGrid { Columns = 3, Rows = 2, MinHeight = 200 };
         LineChart Chart(string title, string unit, string fmt, double minRange, params ChartSeries[] s)
         {
             var c = new LineChart { Title = title, Unit = unit, Format = fmt, MinRange = minRange, Margin = new Thickness(0, 0, 10, 10) };
+            ToolTip.SetTip(c, "Anklicken: groß anzeigen / zurück");
             c.Series.AddRange(s);
+            c.Clicked += ToggleBigChart;
             _charts.Add(c);
-            charts.Children.Add(c);
+            _chartGrid.Children.Add(c);
             return c;
         }
         Chart("CPU-Temperatur", "°C", "0", 10, new ChartSeries("CPU", Color.Parse("#f97316"), s => s.CpuTemp));
@@ -314,16 +359,87 @@ public sealed class MainWindow : Window
         Chart("GPU-Leistung", "W", "0", 10, new ChartSeries("GPU", Color.Parse("#4ade80"), s => s.GpuPower));
         var load = Chart("Auslastung", "%", "0", 10, new ChartSeries("CPU", Color.Parse("#60a5fa"), s => s.CpuLoad), new ChartSeries("GPU", Color.Parse("#4ade80"), s => s.GpuLoad), new ChartSeries("RAM", Color.Parse("#c084fc"), s => s.RamLoad));
         load.FixedMin = 0; load.FixedMax = 100;
-        Grid.SetRow(charts, 1);
-        grid.Children.Add(charts);
+        Grid.SetRow(_chartGrid, 2);
+        grid.Children.Add(_chartGrid);
+
+        // drag the line between charts and log to change the log height
+        var hSplit = new GridSplitter { ResizeDirection = GridResizeDirection.Rows, Background = Brushes.Transparent, Height = 10 };
+        ToolTip.SetTip(hSplit, "Ziehen, um das Protokoll größer oder kleiner zu machen");
+        hSplit.DragCompleted += (_, _) => { _cfg.LogHeight = grid.RowDefinitions[4].ActualHeight; _cfg.Save(); };
+        Grid.SetRow(hSplit, 3);
+        grid.Children.Add(hSplit);
+        grid.RowDefinitions[4].MinHeight = 60;
+        grid.RowDefinitions[2].MinHeight = 160;
 
         var logCard = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 6 };
         logCard.Children.Add(Label("Protokoll", 12, Palette.Muted, FontWeight.SemiBold));
         Grid.SetRow(_logSmall, 1);
         logCard.Children.Add(_logSmall);
-        Grid.SetRow(logCard, 2);
+        Grid.SetRow(logCard, 4);
         grid.Children.Add(logCard);
+        UpdateRangeButtons();
         return grid;
+    }
+
+    public void SetChartRange(string key)
+    {
+        _cfg.ChartRange = key;
+        _cfg.Save();
+        UpdateRangeButtons();
+        Tick(force: true);
+    }
+
+    private void UpdateRangeButtons()
+    {
+        foreach (var (key, btn) in _rangeButtons) btn.IsChecked = key == _cfg.ChartRange;
+    }
+
+    public void EnlargeChart(int index) => ToggleBigChart(_charts[index]);
+
+    /// <summary>Click on a chart: show it alone in the whole chart area; click again: back to all six.</summary>
+    private void ToggleBigChart(LineChart c)
+    {
+        _bigChart = _bigChart == c ? null : c;
+        foreach (var x in _charts) x.IsVisible = _bigChart == null || x == _bigChart;
+        _chartGrid.Columns = _bigChart == null ? 3 : 1;
+        _chartGrid.Rows = _bigChart == null ? 2 : 1;
+    }
+
+    private void UpdateCharts(TestRun? run)
+    {
+        switch (_cfg.ChartRange)
+        {
+            case "run":
+                // the running test, otherwise the last one, otherwise everything recorded since start
+                var last = run;
+                if (last != null)
+                {
+                    // 30 s before the start as reference (idle values)
+                    var start = last.StartTime.AddSeconds(-30);
+                    var end = last.EndTime ?? DateTime.Now;
+                    var data = _hub.HistorySince(start).Where(d => d.Time <= end.AddSeconds(1)).ToArray();
+                    foreach (var c in _charts) c.SetRange(data, start, end);
+                }
+                else
+                {
+                    var data = _hub.History(SensorHub.MaxHistory);
+                    var start = data.Length > 0 ? data[0].Time : DateTime.Now;
+                    foreach (var c in _charts) c.SetRange(data, start, data.Length > 0 ? data[^1].Time : DateTime.Now);
+                }
+                break;
+            case "5min":
+            {
+                var data = _hub.History(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(5));
+                foreach (var c in _charts) c.SetLive(data, TimeSpan.FromMinutes(5));
+                break;
+            }
+            default:
+            {
+                var data = _hub.History(TimeSpan.FromSeconds(35));
+                foreach (var c in _charts) c.SetLive(data, TimeSpan.FromSeconds(30));
+                break;
+            }
+        }
     }
 
     private Control BuildSensorsPage()
@@ -1386,13 +1502,7 @@ public sealed class MainWindow : Window
         {
             var latest = _hub.Latest;
             if (latest != null) UpdateSummary(latest);
-            TimeSpan window = TimeSpan.FromMinutes(5);
-            if (run != null && run.IsRunning) window = TimeSpan.FromSeconds(Math.Clamp(run.Elapsed.TotalSeconds + 30, 120, 6 * 3600));
-            if (_content.Content == _shell)
-            {
-                var data = _hub.History(window);
-                foreach (var c in _charts) c.SetData(data, window);
-            }
+            if (_content.Content == _shell) UpdateCharts(run);
             if (_content.Content == _sensorsPage) _sensorTable.Update(_hub.Stats());
         }
     }

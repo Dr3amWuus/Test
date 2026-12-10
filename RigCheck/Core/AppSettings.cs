@@ -32,6 +32,11 @@ public sealed class AppSettings
     public Dictionary<string, string> PcNames { get; set; } = new();
     /// <summary>Single tests are hidden behind "Einzeltests" in the sidebar unless expanded.</summary>
     public bool ShowSingleTests { get; set; }
+    /// <summary>Time range of the charts: "live" (30 s, scrolling), "5min" or "run" (whole test).</summary>
+    public string ChartRange { get; set; } = "live";
+    /// <summary>Height of the log below the charts and width of the right column (adjustable by dragging).</summary>
+    public double LogHeight { get; set; } = 130;
+    public double RightWidth { get; set; } = 330;
     /// <summary>Path of Cinebench.exe (empty = search automatically).</summary>
     public string CinebenchPath { get; set; } = "";
 

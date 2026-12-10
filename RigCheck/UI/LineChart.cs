@@ -1,6 +1,7 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using RigCheck.Core.Sensors;
 
@@ -8,7 +9,13 @@ namespace RigCheck.UI;
 
 public sealed record ChartSeries(string Name, Color Color, Func<SensorSnapshot, double?> Selector);
 
-/// <summary>Lightweight live line chart for sensor history.</summary>
+/// <summary>
+/// Line chart for sensor history. Two kinds of time axis:
+/// <list type="bullet">
+/// <item>live: a fixed window (e.g. 30 s) that scrolls smoothly to the left (the right edge is "now")</item>
+/// <item>range: a fixed start/end, e.g. the whole test</item>
+/// </list>
+/// </summary>
 public sealed class LineChart : Control
 {
     public string Title { get; set; } = "";
@@ -19,21 +26,52 @@ public sealed class LineChart : Control
     public double? FixedMax { get; set; }
     public List<ChartSeries> Series { get; } = new();
 
-    private SensorSnapshot[] _data = Array.Empty<SensorSnapshot>();
-    private TimeSpan _window = TimeSpan.FromMinutes(5);
+    /// <summary>Raised when the chart is clicked (used to enlarge it).</summary>
+    public event Action<LineChart>? Clicked;
 
-    private static readonly Typeface Face = new(FontFamily.Default);
+    /// <summary>Live mode: samples are drawn this much behind "now", so the newest sample is always present.</summary>
+    public static readonly TimeSpan LiveDelay = TimeSpan.FromSeconds(1.1);
+
+    private SensorSnapshot[] _data = Array.Empty<SensorSnapshot>();
+    private TimeSpan _window = TimeSpan.FromSeconds(30);
+    private bool _live = true;
+    private DateTime _start, _end;
+    private double _yMin = double.NaN, _yMax = double.NaN;
+    private string _scaleKey = "";
+
     private static readonly IBrush TitleBrush = new SolidColorBrush(Color.Parse("#9aa3b2"));
     private static readonly IBrush AxisBrush = new SolidColorBrush(Color.Parse("#6b7280"));
     private static readonly IPen GridPen = new Pen(new SolidColorBrush(Color.Parse("#262b35")), 1);
     private static readonly IBrush CardBrush = new SolidColorBrush(Color.Parse("#1a1e26"));
     private static readonly IPen CardPen = new Pen(new SolidColorBrush(Color.Parse("#272c36")), 1);
 
-    public void SetData(SensorSnapshot[] data, TimeSpan window)
+    public LineChart()
     {
-        _data = data;
-        _window = window;
+        Cursor = new Cursor(StandardCursorType.Hand);
+        PointerPressed += (_, e) => { if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) Clicked?.Invoke(this); };
+    }
+
+    /// <summary>Live mode: the last <paramref name="window"/> up to now, scrolling.</summary>
+    public void SetLive(SensorSnapshot[] data, TimeSpan window)
+    {
+        ResetScaleIf($"live{window.TotalSeconds}");
+        _data = data; _window = window; _live = true;
         InvalidateVisual();
+    }
+
+    /// <summary>Fixed range, e.g. the whole test.</summary>
+    public void SetRange(SensorSnapshot[] data, DateTime start, DateTime end)
+    {
+        ResetScaleIf($"range{start.Ticks}");
+        _data = data; _start = start; _end = end > start.AddSeconds(10) ? end : start.AddSeconds(10); _live = false;
+        InvalidateVisual();
+    }
+
+    private void ResetScaleIf(string key)
+    {
+        if (key == _scaleKey) return;
+        _scaleKey = key;
+        _yMin = _yMax = double.NaN;
     }
 
     private static FormattedText Text(string s, double size, IBrush brush, FontWeight weight = FontWeight.Normal) =>
@@ -76,17 +114,19 @@ public sealed class LineChart : Control
         var plot = new Rect(44, top, Math.Max(10, b.Width - 58), Math.Max(10, b.Height - top - 22));
         if (_data.Length == 0) { DrawNoData(ctx, plot); return; }
 
-        DateTime now = _data[^1].Time, start = now - _window;
-        var series = Series.Select(s => _data.Select(d => (d.Time, v: s.Selector(d))).Where(p => p.v.HasValue && p.Time >= start).Select(p => (p.Time, v: p.v!.Value)).ToList()).ToList();
+        DateTime start, end;
+        if (_live) { end = DateTime.Now - LiveDelay; start = end - _window; }
+        else { start = _start; end = _end; }
+        double span = Math.Max(1, (end - start).TotalSeconds);
+
+        // one point list per series; long ranges are reduced to min/max per pixel column (peaks stay visible)
+        var series = Series.Select(s => Reduce(_data.Select(d => (d.Time, v: s.Selector(d)))
+            .Where(p => p.v.HasValue && p.Time >= start.AddSeconds(-2) && p.Time <= end.AddSeconds(2))
+            .Select(p => (p.Time, v: p.v!.Value)).ToList(), start, span, plot.Width)).ToList();
         var all = series.SelectMany(x => x).ToList();
         if (all.Count == 0) { DrawNoData(ctx, plot); return; }
 
-        double min = FixedMin ?? all.Min(p => p.v), max = FixedMax ?? all.Max(p => p.v);
-        double range = Math.Max(max - min, MinRange ?? 1);
-        if (FixedMin == null) min = Math.Floor((min - range * 0.15) / 5) * 5;
-        if (FixedMax == null) max = Math.Ceiling((max + range * 0.15) / 5) * 5;
-        if (FixedMin == null && min < 0 && all.Min(p => p.v) >= 0) min = 0;
-        if (max <= min) max = min + 1;
+        var (min, max) = Scale(all.Min(p => p.v), all.Max(p => p.v));
 
         for (int i = 0; i <= 4; i++)
         {
@@ -96,10 +136,7 @@ public sealed class LineChart : Control
             var lbl = Text(val.ToString(Math.Abs(max - min) < 5 ? "0.0" : "0", CultureInfo.InvariantCulture), 10, AxisBrush);
             ctx.DrawText(lbl, new Point(plot.Left - 6 - lbl.Width, y - lbl.Height / 2));
         }
-        string winTxt = _window.TotalMinutes >= 1 ? $"−{_window.TotalMinutes:0} min" : $"−{_window.TotalSeconds:0} s";
-        ctx.DrawText(Text(winTxt, 10, AxisBrush), new Point(plot.Left, plot.Bottom + 4));
-        var nowTxt = Text("jetzt", 10, AxisBrush);
-        ctx.DrawText(nowTxt, new Point(plot.Right - nowTxt.Width, plot.Bottom + 4));
+        DrawTimeAxis(ctx, plot, start, end);
 
         using (ctx.PushClip(plot.Inflate(1)))
         {
@@ -108,7 +145,7 @@ public sealed class LineChart : Control
                 var pts = series[si];
                 if (pts.Count < 2) continue;
                 Point P((DateTime t, double v) p) => new(
-                    plot.Left + (p.t - start).TotalSeconds / _window.TotalSeconds * plot.Width,
+                    plot.Left + (p.t - start).TotalSeconds / span * plot.Width,
                     plot.Bottom - (p.v - min) / (max - min) * plot.Height);
 
                 var color = Series[si].Color;
@@ -141,6 +178,72 @@ public sealed class LineChart : Control
             }
         }
     }
+
+    /// <summary>
+    /// Y axis range. Rounded to steps of 5 and kept stable: it only changes when values leave it
+    /// or the values use less than 40 % of it (prevents the axis from jumping every second).
+    /// </summary>
+    private (double min, double max) Scale(double lo, double hi)
+    {
+        double range = Math.Max(hi - lo, MinRange ?? 1);
+        double min = FixedMin ?? Math.Floor((lo - range * 0.15) / 5) * 5;
+        double max = FixedMax ?? Math.Ceiling((hi + range * 0.15) / 5) * 5;
+        if (FixedMin == null && min < 0 && lo >= 0) min = 0;
+        if (max <= min) max = min + 1;
+
+        bool keep = !double.IsNaN(_yMin) && lo >= _yMin && hi <= _yMax && (max - min) >= 0.4 * (_yMax - _yMin);
+        if (!keep) { _yMin = min; _yMax = max; }
+        return (_yMin, _yMax);
+    }
+
+    private static List<(DateTime t, double v)> Reduce(List<(DateTime t, double v)> pts, DateTime start, double span, double width)
+    {
+        int buckets = Math.Max(10, (int)width);
+        if (pts.Count <= buckets * 2) return pts;
+        var result = new List<(DateTime, double)>(buckets * 2);
+        int i = 0;
+        for (int bkt = 0; bkt < buckets && i < pts.Count; bkt++)
+        {
+            double limit = (bkt + 1) * span / buckets;
+            (DateTime t, double v)? lo = null, hi = null;
+            while (i < pts.Count && ((pts[i].t - start).TotalSeconds < limit || bkt == buckets - 1))
+            {
+                var p = pts[i++];
+                if (lo == null || p.v < lo.Value.v) lo = p;
+                if (hi == null || p.v > hi.Value.v) hi = p;
+            }
+            if (lo == null) continue;
+            if (lo.Value.t <= hi!.Value.t) { result.Add(lo.Value); if (hi.Value.t != lo.Value.t) result.Add(hi.Value); }
+            else { result.Add(hi.Value); result.Add(lo.Value); }
+        }
+        return result;
+    }
+
+    private void DrawTimeAxis(DrawingContext ctx, Rect plot, DateTime start, DateTime end)
+    {
+        double y = plot.Bottom + 4;
+        if (_live)
+        {
+            string w = _window.TotalMinutes >= 1 ? $"−{_window.TotalMinutes:0} min" : $"−{_window.TotalSeconds:0} s";
+            ctx.DrawText(Text(w, 10, AxisBrush), new Point(plot.Left, y));
+            var now = Text("jetzt", 10, AxisBrush);
+            ctx.DrawText(now, new Point(plot.Right - now.Width, y));
+            return;
+        }
+        // whole test: clock times at start, middle and end
+        string F(DateTime t) => t.ToString("HH:mm", CultureInfo.InvariantCulture);
+        var a = Text($"{F(start)}  ·  {Duration(end - start)}", 10, AxisBrush);
+        ctx.DrawText(a, new Point(plot.Left, y));
+        var e = Text(F(end), 10, AxisBrush);
+        ctx.DrawText(e, new Point(plot.Right - e.Width, y));
+        if (plot.Width > 360)
+        {
+            var m = Text(F(start + (end - start) / 2), 10, AxisBrush);
+            ctx.DrawText(m, new Point(plot.Left + plot.Width / 2 - m.Width / 2, y));
+        }
+    }
+
+    private static string Duration(TimeSpan d) => d.TotalHours >= 1 ? $"{(int)d.TotalHours} Std. {d.Minutes} min" : d.TotalMinutes >= 1 ? $"{(int)d.TotalMinutes} min" : $"{d.Seconds} s";
 
     private static void DrawNoData(DrawingContext ctx, Rect plot)
     {
