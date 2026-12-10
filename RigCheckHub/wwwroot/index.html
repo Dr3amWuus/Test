@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RigCheck">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+<title>RigCheck Hub</title>
+</head>
+<body>
+<header class="top">
+  <button id="back" class="icon-btn" hidden aria-label="Zurück">‹</button>
+  <div class="brand"><span>Rig</span><b>Check</b> <small id="hubname">Hub</small></div>
+  <div id="conn" class="conn" title="Verbindung zum Server"></div>
+</header>
+<main id="view"></main>
+<nav class="tabs" id="tabs">
+  <button data-tab="pcs" class="on">PCs</button>
+  <button data-tab="reports">Berichte</button>
+  <button data-tab="more">Mehr</button>
+</nav>
+<div id="tip" class="tip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

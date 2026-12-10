@@ -17,6 +17,15 @@ public sealed class AppSettings
     public int GpuTempLimit { get; set; } = 90;
     public List<CheckStepConfig>? CompleteCheck { get; set; }
 
+    // ---- remote monitoring ("RigCheck Hub" on the home server) ----
+    public bool HubEnabled { get; set; }
+    public string HubUrl { get; set; } = "";
+    public string HubToken { get; set; } = "";
+    /// <summary>Name shown in the phone app (default: computer name).</summary>
+    public string PcName { get; set; } = "";
+    /// <summary>Stable id of this installation, so the hub can tell PCs apart.</summary>
+    public string PcId { get; set; } = "";
+
     private static string FilePath
     {
         get
@@ -34,10 +43,20 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings();
+                return Ensure(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings());
         }
         catch { }
-        return new AppSettings();
+        return Ensure(new AppSettings());
+    }
+
+    private static AppSettings Ensure(AppSettings s)
+    {
+        if (string.IsNullOrWhiteSpace(s.PcId))
+        {
+            s.PcId = Guid.NewGuid().ToString("N")[..16];
+            s.Save();
+        }
+        return s;
     }
 
     public void Save()

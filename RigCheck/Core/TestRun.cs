@@ -42,6 +42,8 @@ public enum RunResult { Running, Passed, PassedWithNotes, Failed, Aborted }
 public sealed class TestRun
 {
     public string Title { get; }
+    /// <summary>Unique id (used by the remote hub to tell runs apart).</summary>
+    public string Id { get; } = Guid.NewGuid().ToString("N")[..12];
     public bool IsCompleteCheck { get; }
     public IReadOnlyList<RunStep> Steps { get; }
     public bool StopOnError { get; init; } = true;

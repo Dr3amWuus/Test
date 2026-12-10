@@ -44,9 +44,29 @@ public static class Program
     {
         Console.WriteLine(SystemInfo.Describe());
         string? only = args.SkipWhile(a => a != "--only").Skip(1).FirstOrDefault();
-        using var hub = new SensorHub(OperatingSystem.IsWindows() ? SensorHub.CreateDefaultProvider() : new LinuxSensorProvider());
+        TestRun? current = null;
+        ISensorProvider provider = args.Contains("--demo-sensors")
+            ? new DemoSensorProvider { Loaded = () => current?.IsRunning == true && !current.InPause && current.Current?.Name != "Leerlauf-Messung" }
+            : OperatingSystem.IsWindows() ? SensorHub.CreateDefaultProvider() : new LinuxSensorProvider();
+        using var hub = new SensorHub(provider);
+        string? Arg(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
+        double stepSec = double.TryParse(Arg("--step-seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ss) ? ss : 6;
 
-        TestRun Single(string name, StressTest t) => new(name, false, new[] { new RunStep { Name = name, Factory = () => new[] { t }, Duration = TimeSpan.FromSeconds(6) } }) { StopOnError = false };
+        // Optional: report to a RigCheck Hub (end-to-end test of the remote monitoring).
+        Remote.HubClient? hubClient = null;
+        if (Arg("--hub") is string hubUrl)
+        {
+            hubClient = new Remote.HubClient(hubUrl, Arg("--token") ?? "", Arg("--pc-id") ?? "selftest-" + Environment.MachineName, Arg("--pc-name") ?? "Selbsttest", hub)
+            {
+                GetRun = () => current,
+                GetCustomer = () => "Max Mustermann - Auftrag 4711",
+                Interval = TimeSpan.FromSeconds(1),
+            };
+            hubClient.CommandReceived += c => { Console.WriteLine($"   << Hub-Befehl: {c.Type}"); if (c.Type == "stop") current?.Stop(); };
+            hubClient.Start();
+        }
+
+        TestRun Single(string name, StressTest t) => new(name, false, new[] { new RunStep { Name = name, Factory = () => new[] { t }, Duration = TimeSpan.FromSeconds(stepSec) } }) { StopOnError = false };
 
         var runs = new List<Func<TestRun>>();
         if (args.Contains("--complete"))
@@ -54,7 +74,7 @@ public static class Program
             // Complete check with every timed step shortened to 6 seconds.
             var gpu = SystemInfo.Gpus.FirstOrDefault();
             var steps = CompleteCheck.Build(CompleteCheck.DefaultConfig(), gpu, OperatingSystem.IsWindows() ? "C:\\" : Path.GetTempPath())
-                .Select(s => new RunStep { Name = s.Name, Description = s.Description, Factory = s.Factory, Duration = s.Duration == null ? null : TimeSpan.FromSeconds(6), Estimate = s.Estimate })
+                .Select(s => new RunStep { Name = s.Name, Description = s.Description, Factory = s.Factory, Duration = s.Duration == null ? null : TimeSpan.FromSeconds(stepSec), Estimate = s.Estimate })
                 .ToList();
             runs.Add(() => new TestRun("Komplettcheck", true, steps) { StopOnError = true, PauseBetweenSteps = TimeSpan.FromSeconds(1) });
         }
@@ -78,6 +98,7 @@ public static class Program
         foreach (var make in runs)
         {
             var run = make();
+            current = run;
             var task = run.RunAsync(hub);
             while (!task.IsCompleted)
             {
@@ -93,8 +114,17 @@ public static class Program
             {
                 var r = Report.Save(run, hub, "Max Mustermann - Auftrag 4711", "Testlauf", "PC-Service Muster", Path.Combine(Path.GetTempPath(), "rigcheck-reports"), keepHtml: true);
                 Console.WriteLine($"    PDF: {r.PdfPath}  HTML: {r.HtmlPath}  {r.Problem}");
+                if (hubClient != null && r.PdfPath != null)
+                    Console.WriteLine("    Bericht an Hub gesendet: " + hubClient.UploadReportAsync(r.PdfPath, run.Id).GetAwaiter().GetResult());
             }
             if (run.Result is not (RunResult.Passed or RunResult.PassedWithNotes)) failures++;
+        }
+        if (hubClient != null)
+        {
+            hubClient.SendStatusAsync().GetAwaiter().GetResult();
+            Console.WriteLine($"Hub: {(hubClient.Connected ? "verbunden mit " + hubClient.HubName : "FEHLER " + hubClient.LastError)}");
+            if (!hubClient.Connected) failures++;
+            hubClient.Dispose();
         }
         return failures;
     }

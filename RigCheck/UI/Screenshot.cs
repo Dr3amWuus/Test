@@ -30,7 +30,7 @@ public static class Screenshot
         var hub = new SensorHub(demo, startThread: false);
         for (int i = 0; i < 300; i++) { loaded = i > 60 && i < 290; hub.SampleOnce(); }
 
-        var w = new MainWindow(hub, startTimer: false) { Width = 1440, Height = 900 };
+        var w = new MainWindow(hub, startTimer: false) { Width = 1440, Height = int.Parse(Arg("--height", "900")) };
         w.Show();
         w.SelectPage(page);
         if (runSeconds > 0)

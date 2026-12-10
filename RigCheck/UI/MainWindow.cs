@@ -10,6 +10,7 @@ using RigCheck.Core;
 using RigCheck.Core.Hardware;
 using RigCheck.Core.Sensors;
 using RigCheck.Core.Tests;
+using RigCheck.Remote;
 
 namespace RigCheck.UI;
 
@@ -58,6 +59,13 @@ public sealed class MainWindow : Window
     private TextBox _customer = null!, _notes = null!;
     private readonly Dictionary<string, TextBlock> _summary = new();
     private Control _controlInputs = null!;
+
+    // remote monitoring (RigCheck Hub)
+    private HubClient? _hubClient;
+    private volatile string _customerText = "";
+    private CheckBox _hubEnabled = null!;
+    private TextBox _hubUrl = null!, _hubToken = null!, _pcName = null!;
+    private TextBlock _hubState = null!;
 
     // test settings controls
     private ComboBox _cpuKernel = null!, _cpuDataset = null!, _cpuPattern = null!;
@@ -133,7 +141,7 @@ public sealed class MainWindow : Window
             _cfg.Save();
             _timer.Stop();
         };
-        Closed += (_, _) => _hub.Dispose();
+        Closed += (_, _) => { _hubClient?.Dispose(); _hub.Dispose(); };
     }
 
     // =====================================================================  layout helpers
@@ -679,7 +687,111 @@ public sealed class MainWindow : Window
             },
         }));
 
+        s.Children.Add(Card(BuildHubCard()));
+
         return new Border { Background = Palette.Bg, Child = new ScrollViewer { Content = s } };
+    }
+
+    // =====================================================================  remote monitoring
+
+    private Control BuildHubCard()
+    {
+        _customer.TextChanged += (_, _) => _customerText = _customer.Text ?? "";
+        _hubEnabled = new CheckBox { Content = "Status an Heimserver senden", IsChecked = _cfg.HubEnabled };
+        _hubUrl = new TextBox { Watermark = "Server, z. B. 192.168.1.10:8088", Background = Palette.Input, Text = _cfg.HubUrl };
+        _hubToken = new TextBox { Watermark = "Zugangs-Token", Background = Palette.Input, Text = _cfg.HubToken, PasswordChar = '•' };
+        _pcName = new TextBox { Watermark = $"Name dieses PCs (Standard: {Environment.MachineName})", Background = Palette.Input, Text = _cfg.PcName };
+        _hubState = Label("", 11.5);
+        var test = new Button { Content = "Verbindung testen", Padding = new Thickness(10, 3) };
+        test.Click += async (_, _) =>
+        {
+            SaveHubSettings();
+            _hubState.Text = "Teste …"; _hubState.Foreground = Palette.Muted;
+            var (ok, msg) = await HubClient.TestConnectionAsync(_cfg.HubUrl, _cfg.HubToken);
+            _hubState.Text = msg; _hubState.Foreground = ok ? Palette.Green : Palette.Red;
+        };
+        void Changed() { SaveHubSettings(); RestartHubClient(); }
+        _hubEnabled.IsCheckedChanged += (_, _) => Changed();
+        _hubUrl.LostFocus += (_, _) => Changed();
+        _hubToken.LostFocus += (_, _) => Changed();
+        _pcName.LostFocus += (_, _) => Changed();
+        RestartHubClient();
+        return new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                Label("FERNÜBERWACHUNG (HANDY)", 10.5, Palette.Muted, FontWeight.SemiBold),
+                Label("Zeigt Status, Temperaturen und Berichte in der RigCheck-Hub-Web-App auf dem Heimserver.", 11),
+                _hubEnabled, _hubUrl, _hubToken, _pcName, test, _hubState,
+            },
+        };
+    }
+
+    private void SaveHubSettings()
+    {
+        _cfg.HubEnabled = _hubEnabled.IsChecked == true;
+        _cfg.HubUrl = (_hubUrl.Text ?? "").Trim();
+        _cfg.HubToken = (_hubToken.Text ?? "").Trim();
+        _cfg.PcName = (_pcName.Text ?? "").Trim();
+        _cfg.Save();
+    }
+
+    private string? _hubKey;
+
+    private void RestartHubClient()
+    {
+        string? key = _cfg.HubEnabled && _cfg.HubUrl.Length > 0 ? $"{_cfg.HubUrl}|{_cfg.HubToken}|{_cfg.PcName}" : null;
+        if (key == _hubKey) return;
+        _hubKey = key;
+        _hubClient?.Dispose();
+        _hubClient = null;
+        if (key == null) { _hubState.Text = _cfg.HubEnabled ? "Bitte Server-Adresse eintragen." : ""; return; }
+        try
+        {
+            var c = new HubClient(_cfg.HubUrl, _cfg.HubToken, _cfg.PcId, _cfg.PcName, _hub)
+            {
+                GetRun = () => _run,
+                GetCustomer = () => _customerText,
+            };
+            c.CommandReceived += cmd => Dispatcher.UIThread.Post(() => OnHubCommand(cmd));
+            _hubClient = c;
+            c.Start();
+            _hubState.Text = "Verbinde …"; _hubState.Foreground = Palette.Muted;
+        }
+        catch (Exception ex) { _hubState.Text = "Ungültige Adresse: " + ex.Message; _hubState.Foreground = Palette.Red; }
+    }
+
+    private void OnHubCommand(HubCommand cmd)
+    {
+        bool running = _run?.IsRunning == true;
+        if (cmd.Type == "stop" && running)
+        {
+            _run!.Log("Stopp per Fernsteuerung (Handy).");
+            StartOrStop();
+        }
+        else if (cmd.Type == "start" && !running)
+        {
+            SelectPage(Page.Complete);
+            StartOrStop();
+            _run?.Log("Gestartet per Fernsteuerung (Handy).");
+        }
+    }
+
+    private void UpdateHubState()
+    {
+        var c = _hubClient;
+        if (c == null) return;
+        if (c.Connected)
+        {
+            _hubState.Text = $"Verbunden mit {c.HubName} · {c.LastContact:HH:mm:ss}";
+            _hubState.Foreground = Palette.Green;
+        }
+        else if (c.LastError != null)
+        {
+            _hubState.Text = "Nicht verbunden: " + c.LastError;
+            _hubState.Foreground = Palette.Orange;
+        }
     }
 
     private async Task ChooseFolderAsync()
@@ -873,6 +985,8 @@ public sealed class MainWindow : Window
             _reportInfo.Text = res.PdfPath != null ? "PDF gespeichert: " + res.PdfPath : $"{res.Problem}\n{res.HtmlPath}";
             _reportInfo.Foreground = res.PdfPath != null ? Palette.Green : Palette.Orange;
             if (open) Open(res.PdfPath ?? res.HtmlPath!);
+            if (res.PdfPath != null && _hubClient is { } hc && await hc.UploadReportAsync(res.PdfPath, run.Id))
+                _reportInfo.Text += "\nAuch an den Heimserver gesendet.";
         }
         catch (Exception ex)
         {
@@ -903,6 +1017,7 @@ public sealed class MainWindow : Window
     public void Tick(bool force = false)
     {
         _tick++;
+        if (_tick % 2 == 0) UpdateHubState();
         var run = _run;
 
         if (run != null)

@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'RigCheck/**'
+      - 'RigCheckHub/**'
       - '.github/workflows/rigcheck.yml'
   workflow_dispatch:
 
@@ -48,3 +49,31 @@ jobs:
           name: RigCheck-win-x64
           path: publish/RigCheck.exe
           if-no-files-found: error
+
+  hub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build hub Docker image
+        run: docker build -f RigCheckHub/Dockerfile -t rigcheck-hub .
+
+      - name: Start hub and check health / auth
+        run: |
+          docker run -d --name hub -p 8088:8080 -e HUB_TOKEN=ci-token rigcheck-hub
+          for i in $(seq 1 30); do curl -fs localhost:8088/healthz && break; sleep 1; done
+          curl -fs -H "X-RigCheck-Token: ci-token" localhost:8088/api/ping
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-RigCheck-Token: wrong' localhost:8088/api/ping)" = "401"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: End-to-end test (RigCheck client -> hub)
+        env:
+          AVALONIA_TELEMETRY_OPTOUT: '1'
+        run: |
+          dotnet run -c Release --project RigCheck -- --selftest --only RAM --step-seconds 5 --demo-sensors \
+            --hub localhost:8088 --token ci-token --pc-name CI
+          curl -fs localhost:8088/api/overview | grep -q '"pcName":"CI"'
+          docker logs hub

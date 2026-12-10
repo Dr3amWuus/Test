@@ -53,6 +53,17 @@ Außerdem:
 - **PDF-Bericht** auch für jeden Einzeltest (Standard-Speicherort `Dokumente\RigCheck\Berichte`, änderbar)
 - Einstellungen (Speicherort, Techniker, Limits, Komplettcheck-Plan) werden in `%AppData%\RigCheck\settings.json` gespeichert
 
+## Fernüberwachung per Handy (RigCheck Hub)
+
+Mehrere Test-PCs gleichzeitig im Blick: RigCheck meldet seinen Status alle 3 s an den **RigCheck Hub** auf dem
+Heimserver. Das ist eine Web-App fürs Handy mit Live-Werten, Verlauf, Fernstopp und Fernstart, den PDF-Berichten und
+Push-Nachrichten bei Testende, Fehler oder Absturz.
+Einrichtung: siehe [`../RigCheckHub/README.md`](../RigCheckHub/README.md). Für Claude Code auf dem Server gibt es
+einen fertigen Prompt: [`../RigCheckHub/SERVER_PROMPT.md`](../RigCheckHub/SERVER_PROMPT.md).
+
+In RigCheck: rechte Spalte → **Fernüberwachung (Handy)** → Server-Adresse, Token und PC-Name eintragen,
+„Verbindung testen“.
+
 ## Hinweise
 
 - RigCheck fragt beim Start nach **Administratorrechten**, die zum Auslesen von CPU-Temperatur und Spannungen nötig sind.
