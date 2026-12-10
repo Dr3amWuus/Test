@@ -254,10 +254,10 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         {
             var link = chk?.Pcie.FirstOrDefault(p => p.Kind == "GPU" && (p.Name.Contains(g.Name, StringComparison.OrdinalIgnoreCase) || g.Name.Contains(p.Name, StringComparison.OrdinalIgnoreCase)))
                        ?? (chk?.Pcie.Count(p => p.Kind == "GPU") == 1 ? chk.Pcie.First(p => p.Kind == "GPU") : null);
-            var drv = chk?.GpuDrivers.FirstOrDefault(d => d.name.Contains(g.Name, StringComparison.OrdinalIgnoreCase) || g.Name.Contains(d.name, StringComparison.OrdinalIgnoreCase));
+            var drv = chk?.GpuDrivers.FirstOrDefault(d => d.HasVendorDriver && (d.Name.Contains(g.Name, StringComparison.OrdinalIgnoreCase) || g.Name.Contains(d.Name, StringComparison.OrdinalIgnoreCase)));
             sb.Append($"<tr><td class=k>Grafikkarte</td><td>{E(g.Name)} ({E(SystemInfo.FormatBytes(g.DedicatedVideoMemory))})");
             if (link != null) sb.Append($" · {E(link.Text)}{(link.CurWidth < link.MaxWidth || link.CurGen < link.MaxGen ? $" (möglich {E(link.MaxText)})" : "")}");
-            if (drv is { } d && d.name != null) sb.Append($"<br><span style=\"color:#6b7280\">Treiber {E(d.version)}{(d.date is DateTime dd ? $" vom {dd:dd.MM.yyyy}" : "")}</span>");
+            if (drv != null) sb.Append($"<br><span style=\"color:#6b7280\">Treiber {E(drv.Version)}{(drv.Date is DateTime dd ? $" vom {dd:dd.MM.yyyy}" : "")}</span>");
             sb.Append("</td></tr>");
         }
         sb.Append($"<tr><td class=k>Mainboard</td><td>{E(SystemInfo.Mainboard)}</td></tr>");
@@ -273,12 +273,12 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         // ---- drives ----
         if (chk != null && chk.Drives.Count > 0)
         {
-            sb.Append("<h2>Laufwerke</h2><table><tr><th>Laufwerk</th><th>Typ</th><th>Zustand</th><th class=n>Lebensdauer</th><th class=n>Betriebsstd.</th><th class=n>Temp.</th><th>Auffälligkeiten</th></tr>");
+            sb.Append("<h2>Laufwerke</h2><table><tr><th>Laufwerk</th><th>Typ</th><th>Zustand</th><th class=n>Lebensdauer</th><th class=n>Betriebsstd.</th><th class=n>Temperatur</th><th>Auffälligkeiten</th></tr>");
             foreach (var d in chk.Drives)
             {
                 string col = d.Severity switch { Severity.Critical => "#d64545", Severity.Warning => "#d08a12", _ => "#1f9d55" };
                 sb.Append($"<tr><td>{E(d.Name)}</td><td>{E($"{d.Bus} {d.Media}".Trim())}</td><td><span class=pill style=\"background:{col}\">{E(d.State)}</span></td>");
-                sb.Append($"<td class=n>{(d.LifeLeft is int l ? $"{l} %" : "–")}</td><td class=n>{(d.PowerOnHours is long h ? h.ToString("N0", De) : "–")}</td><td class=n>{N(d.Temperature, "0", "°C")}</td>");
+                sb.Append($"<td class=n>{(d.LifeLeft is int l ? $"{l} %" : "–")}</td><td class=n>{(d.PowerOnHours is long h ? h.ToString("N0", De) : "–")}</td><td class=n>{(d.MeasuredMax is double mt ? $"gemessen max. {mt:0} °C" : "–")}{(d.TemperatureLimit is double tl ? $"<br><span style=\"color:#6b7280\">Herstellergrenze {tl:0} °C</span>" : "")}</td>");
                 sb.Append($"<td>{E(string.Join("; ", d.Notes))}</td></tr>");
             }
             sb.Append("</table>");

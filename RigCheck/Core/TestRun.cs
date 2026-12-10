@@ -68,6 +68,8 @@ public sealed class TestRun
     // ---- assessment (system check, WHEA, PCIe, benchmarks, traffic light) ----
     /// <summary>Run the configuration check (RAM, PCIe, drivers, drives …) alongside the tests.</summary>
     public bool RunSystemCheck { get; init; } = true;
+    /// <summary>Source of the system check (default: the real check of this PC; tests inject fixed cases).</summary>
+    public Func<Sensors.SensorSnapshot?, Checks.SystemCheckResult?>? SystemCheckSource { get; init; }
     public Checks.SystemCheckResult? Check { get; private set; }
     /// <summary>Compares a benchmark result with earlier ones (hub or local history). Null = local history only.</summary>
     public Func<Remote.BenchmarkSample, Remote.BenchmarkComparison?>? CompareBenchmark { get; set; }
@@ -159,7 +161,7 @@ public sealed class TestRun
     {
         StartTime = DateTime.Now;
         hub?.ResetStats();
-        var checkTask = RunSystemCheck ? Task.Run(() => { try { return Checks.SystemCheck.Run(hub?.Latest); } catch { return null; } }) : null;
+        var checkTask = RunSystemCheck ? Task.Run(() => { try { return SystemCheckSource != null ? SystemCheckSource(hub?.Latest) : Checks.SystemCheck.Run(hub?.Latest); } catch { return null; } }) : null;
         using var monitorStop = new CancellationTokenSource();
         var monitor = Task.Run(() => MonitorAsync(monitorStop.Token));
         try { await RunStepsAsync(hub); }
@@ -181,6 +183,8 @@ public sealed class TestRun
                 Checks.Pcie.Merge(_pcie, chk.Pcie, underLoad: false);
                 chk.Pcie.Clear();
                 chk.Pcie.AddRange(_pcie);
+                // drive temperatures: the highest value actually measured during the test
+                if (hub != null) Checks.DriveHealth.ApplyHistory(chk.Drives, hub.HistorySince(StartTime));
                 Check = chk;
             }
             CollectBenchmarks();

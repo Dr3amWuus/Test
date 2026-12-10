@@ -1,5 +1,7 @@
 # RigCheck – PC-Stabilitätstest
 
+Aktuelle Version: **4.0.0** – Änderungen siehe [CHANGELOG.md](CHANGELOG.md).
+
 Eigenes, kostenloses und werbefreies Stresstest-Tool für Windows-PCs, z. B. um Kunden-PCs nach Aufbau
 oder Reparatur durchzuchecken. **Kein Countdown, keine Zeitlimits, keine Werbung.**
 

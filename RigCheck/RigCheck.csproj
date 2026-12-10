@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>RigCheck</AssemblyName>
     <RootNamespace>RigCheck</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>4.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\rigcheck.ico</ApplicationIcon>
     <Product>RigCheck</Product>

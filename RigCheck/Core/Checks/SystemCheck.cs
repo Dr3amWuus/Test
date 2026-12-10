@@ -40,8 +40,12 @@ public sealed class SystemCheckResult
     public List<DriveHealthInfo> Drives { get; init; } = new();
     public string? BiosVersion { get; set; }
     public DateTime? BiosDate { get; set; }
-    public List<(string name, string version, DateTime? date)> GpuDrivers { get; init; } = new();
-    public List<string> MissingDrivers { get; init; } = new();
+    /// <summary>All display adapters (dedicated and integrated) with their driver.</summary>
+    public List<GpuAdapter> GpuDrivers { get; init; } = new();
+    /// <summary>Devices whose driver does not work (Device Manager error code).</summary>
+    public List<DeviceProblem> MissingDrivers { get; init; } = new();
+    /// <summary>CPU name – used to recognise the integrated graphics of the CPU.</summary>
+    public string CpuName { get; set; } = "";
     public bool? WindowsActivated { get; set; }
     public bool? SecureBoot { get; set; }
     public string? Tpm { get; set; }
@@ -107,20 +111,41 @@ public sealed class SystemCheckResult
                 f.Add(new Finding(Severity.Ok, "Grafikkarte", $"PCIe-Anbindung: {(p.MeasuredUnderLoad ? p.Text : $"x{p.CurWidth} (möglich {p.MaxText})")}", p.Name));
         }
 
-        // ---- drivers / Windows / BIOS ----
-        if (MissingDrivers.Count > 0)
-            f.Add(new Finding(Severity.Warning, "Windows", $"{MissingDrivers.Count} Gerät(e) ohne funktionierenden Treiber", string.Join(", ", MissingDrivers.Take(8))));
-        else f.Add(new Finding(Severity.Ok, "Windows", "Alle Geräte mit Treiber"));
-        foreach (var (name, version, date) in GpuDrivers)
+        // ---- graphics drivers: judged over ALL adapters ----
+        string cpuVendor = CpuName.Contains("AMD", StringComparison.OrdinalIgnoreCase) || CpuName.Contains("Ryzen", StringComparison.OrdinalIgnoreCase) ? "AMD"
+            : CpuName.Contains("Intel", StringComparison.OrdinalIgnoreCase) ? "Intel" : "";
+        var working = GpuDrivers.Where(a => a.HasVendorDriver).ToList();
+        var broken = GpuDrivers.Where(a => a.NeedsDriver).ToList();
+        if (working.Count == 0 && broken.Count > 0)
+            f.Add(new Finding(Severity.Warning, "Grafikkarte", "Kein Grafiktreiber installiert",
+                // without any working adapter it cannot be told which one is the iGPU → describe them neutrally
+                $"{string.Join(", ", broken.Select(b => b.Describe("")))} – Treiber von NVIDIA/AMD/Intel installieren."));
+        else
+            foreach (var b in broken)
+            {
+                if (b.IsIntegrated(cpuVendor))
+                    f.Add(new Finding(Severity.Info, "Grafikkarte",
+                        "Integrierte Grafik ohne Treiber – im BIOS deaktivieren oder Herstellertreiber installieren (bei dedizierter GPU unkritisch).",
+                        $"Gerät: {b.Describe(cpuVendor)}. Die Grafikkarte {string.Join(", ", working.Select(w => w.Name))} läuft mit Herstellertreiber."));
+                else
+                    f.Add(new Finding(Severity.Warning, "Grafikkarte", $"Grafikadapter ohne funktionierenden Treiber: {b.Name}",
+                        $"{b.Describe(cpuVendor)} – Treiber des Herstellers installieren bzw. Gerät im Geräte-Manager prüfen."));
+            }
+        foreach (var a in working)
         {
-            if (name.Contains("Basic", StringComparison.OrdinalIgnoreCase))
-                f.Add(new Finding(Severity.Warning, "Grafikkarte", "Kein Grafiktreiber installiert", "Windows nutzt den Standard-Treiber – Treiber von NVIDIA/AMD/Intel installieren."));
-            // Microsoft inbox drivers (Hyper-V, Remote Display …) carry a fixed 2006 date – not a real "old driver".
-            else if (date is DateTime d && d < DateTime.Now.AddMonths(-12) && d.Year > 2010 && !name.Contains("Microsoft", StringComparison.OrdinalIgnoreCase))
-                f.Add(new Finding(Severity.Info, "Grafikkarte", $"Grafiktreiber älter als ein Jahr ({d:MM/yyyy})", $"{name}: {version}"));
+            if (a.Date is DateTime d && d < DateTime.Now.AddMonths(-12) && d.Year > 2010)
+                f.Add(new Finding(Severity.Info, "Grafikkarte", $"Grafiktreiber älter als ein Jahr ({d:MM/yyyy})", $"{a.Name}: {a.Version}"));
             else
-                f.Add(new Finding(Severity.Ok, "Grafikkarte", $"Grafiktreiber {version}{(date is DateTime dd ? $" vom {dd:dd.MM.yyyy}" : "")}", name));
+                f.Add(new Finding(Severity.Ok, "Grafikkarte", $"Grafiktreiber {a.Version}{(a.Date is DateTime dd ? $" vom {dd:dd.MM.yyyy}" : "")}", a.Name));
         }
+
+        // ---- other devices without driver (graphics adapters are judged above) ----
+        var devices = MissingDrivers.Where(m => !GpuDrivers.Any(g => g.NeedsDriver && g.PnpId.Length > 0 && string.Equals(g.PnpId, m.DeviceId, StringComparison.OrdinalIgnoreCase))
+                                                && !(m.PnpClass == "Display" && broken.Count > 0)).ToList();
+        if (devices.Count > 0)
+            f.Add(new Finding(Severity.Warning, "Windows", $"{devices.Count} Gerät(e) ohne funktionierenden Treiber",
+                string.Join(", ", devices.Take(8).Select(m => m.Describe()))));
+        else f.Add(new Finding(Severity.Ok, "Windows", broken.Count > 0 ? "Alle übrigen Geräte mit Treiber" : "Alle Geräte mit Treiber"));
         if (WindowsActivated == false) f.Add(new Finding(Severity.Warning, "Windows", "Windows ist nicht aktiviert"));
         else if (WindowsActivated == true) f.Add(new Finding(Severity.Ok, "Windows", "Windows ist aktiviert"));
         if (SecureBoot == false) f.Add(new Finding(Severity.Info, "Windows", "Secure Boot ist aus", "Für Windows 11 und einige Spiele (Anti-Cheat) empfohlen."));
@@ -140,7 +165,7 @@ public sealed class SystemCheckResult
             {
                 d.LifeLeft is int l ? $"Lebensdauer {l} %" : null,
                 d.PowerOnHours is long h ? $"{h:N0} Betriebsstunden".Replace(',', '.') : null,
-                d.Temperature is double t ? $"{t:0} °C" : null,
+                d.TemperatureText,
             }.Where(x => x != null).Concat(d.Notes));
             f.Add(new Finding(d.Severity == Severity.Info ? Severity.Ok : d.Severity, "Laufwerke", $"{d.Name}: {d.State}", details.Length > 0 ? details : null));
         }
@@ -176,6 +201,7 @@ public static class SystemCheck
             Ram = ReadRam(out int slots),
             Pcie = Pcie.Read(),
             Drives = DriveHealth.Read(sensors),
+            CpuName = Hardware.SystemInfo.CpuName,
             RecentWhea = EventLogs.Whea(since),
             RecentCrashes = EventLogs.Crashes(since),
         };
@@ -191,21 +217,23 @@ public static class SystemCheck
         });
         Try(() =>
         {
-            using var s = new ManagementObjectSearcher("SELECT Name, DriverVersion, DriverDate, PNPDeviceID FROM Win32_VideoController");
+            using var s = new ManagementObjectSearcher("SELECT Name, DriverVersion, DriverDate, PNPDeviceID, ConfigManagerErrorCode FROM Win32_VideoController");
             foreach (var o in s.Get())
             {
-                if ((o["PNPDeviceID"] as string ?? "").StartsWith("ROOT", StringComparison.OrdinalIgnoreCase)) continue; // virtual displays
-                r.GpuDrivers.Add(((o["Name"] as string ?? "").Trim(), (o["DriverVersion"] as string ?? "").Trim(), WmiDate(o["DriverDate"] as string)));
+                string pnp = o["PNPDeviceID"] as string ?? "";
+                if (pnp.StartsWith("ROOT", StringComparison.OrdinalIgnoreCase)) continue; // virtual displays
+                r.GpuDrivers.Add(new GpuAdapter((o["Name"] as string ?? "").Trim(), (o["DriverVersion"] as string ?? "").Trim(), WmiDate(o["DriverDate"] as string),
+                    pnp, Convert.ToInt32(o["ConfigManagerErrorCode"] ?? 0)));
             }
         });
         Try(() =>
         {
-            using var s = new ManagementObjectSearcher("SELECT Name, ConfigManagerErrorCode, PNPClass FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0");
+            using var s = new ManagementObjectSearcher("SELECT Name, ConfigManagerErrorCode, PNPClass, PNPDeviceID FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0");
             foreach (var o in s.Get())
             {
                 int code = Convert.ToInt32(o["ConfigManagerErrorCode"] ?? 0);
                 if (code is 22 or 45) continue; // disabled by user / not connected
-                r.MissingDrivers.Add($"{(o["Name"] as string ?? "Unbekanntes Gerät").Trim()} (Code {code})");
+                r.MissingDrivers.Add(new DeviceProblem((o["Name"] as string ?? "Unbekanntes Gerät").Trim(), code, o["PNPClass"] as string, o["PNPDeviceID"] as string ?? ""));
             }
         });
         Try(() =>
@@ -292,14 +320,84 @@ public static class SystemCheck
             RamSlots = 4,
             Pcie = { new PcieInfo { Name = "NVIDIA GeForce RTX 4070 SUPER", Kind = "GPU", InstanceId = "demo", CurGen = 4, CurWidth = 16, MaxGen = 4, MaxWidth = 16, MeasuredUnderLoad = true } },
             BiosVersion = "1813", BiosDate = new DateTime(2024, 3, 14),
-            GpuDrivers = { ("NVIDIA GeForce RTX 4070 SUPER", "32.0.15.6614", new DateTime(2024, 11, 20)) },
+            GpuDrivers = { new GpuAdapter("NVIDIA GeForce RTX 4070 SUPER", "32.0.15.6614", new DateTime(2024, 11, 20), @"PCI\VEN_10DE&DEV_2783", 0) },
+            CpuName = "AMD Ryzen 7 7800X3D 8-Core Processor",
             WindowsActivated = true, SecureBoot = true, Tpm = "2.0", SystemDriveFreePercent = 71,
             RecentCrashes = { new CrashEvent(DateTime.Now.AddDays(-3), "Bluescreen", "Stopcode 0x00000124") },
         };
-        var ssd = new DriveHealthInfo { Model = "Samsung SSD 990 PRO 2TB", Bus = "NVMe", Media = "SSD", SizeBytes = 2_000_398_934_016, LifeLeft = 99, AvailableSpare = 100, PowerOnHours = 41, Temperature = 38, WindowsHealth = 0 };
+        var ssd = new DriveHealthInfo { Model = "Samsung SSD 990 PRO 2TB", Bus = "NVMe", Media = "SSD", SizeBytes = 2_000_398_934_016, LifeLeft = 99, AvailableSpare = 100, PowerOnHours = 41, Temperature = 38, TemperatureLimit = 82, WindowsHealth = 0 };
         var hdd = new DriveHealthInfo { Model = "WDC WD20EZRZ-00Z5HB0", Bus = "SATA", Media = "HDD", SizeBytes = 2_000_398_934_016, PowerOnHours = 31877, Temperature = 34, Reallocated = 8, Pending = 0, WindowsHealth = 0 };
         ssd.Evaluate(); hdd.Evaluate();
         r.Drives.Add(ssd); r.Drives.Add(hdd);
         return r;
     }
+}
+
+/// <summary>One display adapter (Win32_VideoController).</summary>
+public sealed record GpuAdapter(string Name, string Version, DateTime? Date, string PnpId, int ErrorCode)
+{
+    public string Vendor =>
+        PnpId.Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase) || Name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) ? "NVIDIA"
+        : PnpId.Contains("VEN_1002", StringComparison.OrdinalIgnoreCase) || PnpId.Contains("VEN_1022", StringComparison.OrdinalIgnoreCase) || Name.Contains("AMD", StringComparison.OrdinalIgnoreCase) || Name.Contains("Radeon", StringComparison.OrdinalIgnoreCase) ? "AMD"
+        : PnpId.Contains("VEN_8086", StringComparison.OrdinalIgnoreCase) || Name.Contains("Intel", StringComparison.OrdinalIgnoreCase) ? "Intel"
+        : PnpId.Contains("VEN_1414", StringComparison.OrdinalIgnoreCase) || Name.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) ? "Microsoft"
+        : "";
+
+    /// <summary>Windows' fallback driver ("Microsoft Basic Display Adapter") or a device error.</summary>
+    public bool BasicDriver => Name.Contains("Basic Display", StringComparison.OrdinalIgnoreCase) || Name.Contains("Basic Render", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A real NVIDIA/AMD/Intel driver that works.</summary>
+    public bool HasVendorDriver => !BasicDriver && ErrorCode == 0 && Vendor is "NVIDIA" or "AMD" or "Intel";
+
+    /// <summary>Hardware that should have a manufacturer driver but has none / a broken one. Virtual adapters (Hyper-V, RDP) do not count.</summary>
+    public bool NeedsDriver => !HasVendorDriver && (BasicDriver || ErrorCode != 0) && !(Vendor == "Microsoft" && !BasicDriver);
+
+    /// <summary>Integrated graphics of the CPU (same vendor as the CPU, or typical iGPU names).</summary>
+    public bool IsIntegrated(string cpuVendor) =>
+        (cpuVendor.Length > 0 && Vendor == cpuVendor && (BasicDriver || !Name.Contains(" RX ", StringComparison.OrdinalIgnoreCase) && !Name.Contains("Arc", StringComparison.OrdinalIgnoreCase)))
+        || Name.Contains("Radeon(TM) Graphics", StringComparison.OrdinalIgnoreCase) || Name.Contains("Radeon Graphics", StringComparison.OrdinalIgnoreCase)
+        || Name.Contains("UHD Graphics", StringComparison.OrdinalIgnoreCase) || Name.Contains("Iris", StringComparison.OrdinalIgnoreCase);
+
+    public string Describe(string cpuVendor)
+    {
+        string type = IsIntegrated(cpuVendor) ? $"integrierte Grafik{(Vendor.Length > 0 && Vendor != "Microsoft" ? " " + Vendor : "")}" : $"Grafikadapter{(Vendor.Length > 0 && Vendor != "Microsoft" ? " " + Vendor : "")}";
+        return $"{Name} ({type}{(ErrorCode != 0 ? $", {DeviceProblem.CodeText(ErrorCode)}" : BasicDriver ? ", Windows-Standardtreiber" : "")})";
+    }
+}
+
+/// <summary>A device with a Device Manager error (no / broken driver).</summary>
+public sealed record DeviceProblem(string Name, int Code, string? PnpClass, string DeviceId)
+{
+    public string TypeText => PnpClass switch
+    {
+        "Display" => "Grafikadapter",
+        "Net" => "Netzwerk",
+        "Media" or "AudioEndpoint" => "Audio",
+        "Bluetooth" => "Bluetooth",
+        "USB" or "USBDevice" => "USB",
+        "HIDClass" or "Keyboard" or "Mouse" => "Eingabegerät",
+        "System" => "Systemgerät (Chipsatz)",
+        "SCSIAdapter" or "HDC" or "DiskDrive" => "Speicher-Controller",
+        "Camera" or "Image" => "Kamera",
+        "Biometric" => "Biometrie",
+        "SmartCardReader" => "Kartenleser",
+        "Monitor" => "Monitor",
+        "Printer" or "PrintQueue" => "Drucker",
+        null or "" => "unbekanntes Gerät",
+        _ => PnpClass,
+    };
+
+    public string Describe() => $"{Name} ({TypeText}, {CodeText(Code)})";
+
+    /// <summary>Device Manager error codes in plain words.</summary>
+    public static string CodeText(int code) => code switch
+    {
+        1 or 18 or 28 => $"Code {code}: kein Treiber installiert",
+        10 => "Code 10: Gerät kann nicht gestartet werden",
+        31 => "Code 31: Treiber kann nicht geladen werden",
+        39 => "Code 39: Treiber beschädigt oder fehlt",
+        43 => "Code 43: Gerät hat einen Fehler gemeldet",
+        52 => "Code 52: Treibersignatur ungültig",
+        _ => $"Code {code}",
+    };
 }

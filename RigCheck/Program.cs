@@ -52,6 +52,7 @@ public static class Program
             : OperatingSystem.IsWindows() ? SensorHub.CreateDefaultProvider() : new LinuxSensorProvider();
         using var hub = new SensorHub(provider);
         string? Arg(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
+        if (args.Contains("--checktests")) return RigCheck.Core.Checks.CheckSelfTest.Run() == 0 ? 0 : 1;
         if (args.Contains("--syscheck"))
         {
             // Prints the automatic configuration / health check of this machine.

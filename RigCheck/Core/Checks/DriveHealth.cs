@@ -17,8 +17,22 @@ public sealed class DriveHealthInfo
     public int? LifeLeft { get; set; }
     public int? AvailableSpare { get; set; }
     public long? PowerOnHours { get; set; }
+    /// <summary>Currently measured temperature.</summary>
     public double? Temperature { get; set; }
-    public double? TemperatureMax { get; set; }
+    /// <summary>Highest temperature actually measured (current value and, after a test, the maximum during the test).</summary>
+    public double? TemperatureMeasuredMax { get; set; }
+    /// <summary>Manufacturer limit (NVMe WCTEMP – "Warning Composite Temperature Threshold"). A limit, never a measurement.</summary>
+    public double? TemperatureLimit { get; set; }
+    /// <summary>Manufacturer critical limit (NVMe CCTEMP).</summary>
+    public double? TemperatureCritical { get; set; }
+
+    /// <summary>Highest measured value (current or during the test).</summary>
+    public double? MeasuredMax => Temperature is double t && TemperatureMeasuredMax is double m ? Math.Max(t, m) : Temperature ?? TemperatureMeasuredMax;
+
+    /// <summary>"gemessen max. 42 °C · Herstellergrenze 85 °C" (report / findings).</summary>
+    public string? TemperatureText => MeasuredMax is double mx
+        ? $"gemessen max. {mx:0} °C{(TemperatureLimit is double l ? $" · Herstellergrenze {l:0} °C" : "")}"
+        : TemperatureLimit is double l2 ? $"Herstellergrenze {l2:0} °C" : null;
     public long? Reallocated { get; set; }
     public long? Pending { get; set; }
     public long? Uncorrectable { get; set; }
@@ -53,8 +67,18 @@ public sealed class DriveHealthInfo
             else if (l <= 30) Bad(Severity.Warning, $"Lebensdauer zu großen Teilen aufgebraucht ({l} % übrig)");
         }
         if (AvailableSpare is int sp && sp <= 10) Bad(Severity.Critical, $"Reserve-Speicher fast aufgebraucht ({sp} %)");
-        double hot = Media == "HDD" ? 55 : Bus == "NVMe" ? 80 : 70;
-        if (Math.Max(Temperature ?? 0, TemperatureMax ?? 0) >= hot) Bad(Severity.Warning, $"Hohe Temperatur (bis {Math.Max(Temperature ?? 0, TemperatureMax ?? 0):0} °C) – Kühlung prüfen");
+        // Only measured temperatures are judged; WCTEMP/CCTEMP are limits.
+        if (MeasuredMax is double mx)
+        {
+            if (TemperatureCritical is double crit && mx >= crit)
+                Bad(Severity.Critical, $"Temperatur über der kritischen Herstellergrenze (gemessen max. {mx:0} °C, Grenze {crit:0} °C) – Kühlung sofort prüfen");
+            else if (TemperatureLimit is double lim && mx >= lim)
+                Bad(Severity.Warning, $"Temperatur über der Herstellergrenze (gemessen max. {mx:0} °C, Herstellergrenze {lim:0} °C) – Kühlung prüfen");
+            else if (TemperatureLimit is double lim2 && mx >= lim2 - 10)
+                Bad(Severity.Warning, $"Temperatur nahe der Herstellergrenze (gemessen max. {mx:0} °C, Herstellergrenze {lim2:0} °C) – Kühlung prüfen");
+            else if (TemperatureLimit == null && mx >= (Media == "HDD" ? 55 : Bus == "NVMe" ? 75 : 65))
+                Bad(Severity.Warning, $"Hohe Temperatur (gemessen max. {mx:0} °C) – Kühlung prüfen");
+        }
         if (CrcErrors > 0) Bad(Severity.Info, $"{CrcErrors} Übertragungsfehler (CRC) – SATA-Kabel/Anschluss prüfen");
         Severity = s;
     }
@@ -92,7 +116,8 @@ public static class DriveHealth
                         long? L(string n) => r[n] is { } v ? Convert.ToInt64(v) : null;
                         if (L("Wear") is long wear && wear is >= 0 and <= 100) info.LifeLeft = (int)(100 - wear);
                         if (L("Temperature") is long t && t > 0 && t < 150) info.Temperature = t;
-                        if (L("TemperatureMax") is long tm && tm > 0 && tm < 150) info.TemperatureMax = tm;
+                        // NVMe: Windows reports the manufacturer's warning threshold (WCTEMP) here, not a measured maximum.
+                        if (L("TemperatureMax") is long tm && tm is >= 40 and < 150) info.TemperatureLimit = tm;
                         if (L("PowerOnHours") is long h && h > 0) info.PowerOnHours = h;
                         if (info.Bus == "NVMe" && L("ReadErrorsUncorrected") is long re && re > 0) info.MediaErrors = re;
                     }
@@ -162,19 +187,51 @@ public static class DriveHealth
         catch { }
     }
 
+    /// <summary>"Warning/Critical Composite Temperature Threshold" etc. are limits, not measurements.</summary>
+    public static bool IsThreshold(string name, out bool critical)
+    {
+        critical = name.Contains("Critical", StringComparison.OrdinalIgnoreCase);
+        return name.Contains("Threshold", StringComparison.OrdinalIgnoreCase) || name.Contains("Limit", StringComparison.OrdinalIgnoreCase)
+               || name.Contains("Warning", StringComparison.OrdinalIgnoreCase) || critical;
+    }
+
+    /// <summary>
+    /// After a test: highest drive temperature measured during the test (from the sensor history), then re-evaluate.
+    /// </summary>
+    public static void ApplyHistory(List<DriveHealthInfo> drives, IEnumerable<SensorSnapshot> history)
+    {
+        foreach (var snap in history)
+            foreach (var g in snap.All.Where(r => r.Kind == HwKind.Storage && r.Type == "Temperature").GroupBy(r => r.Hardware))
+            {
+                var d = Match(drives, g.Key);
+                if (d == null) continue;
+                foreach (var r in g)
+                    if (!IsThreshold(r.Name, out _) && r.Value is > 0 and < 150 && (d.TemperatureMeasuredMax == null || r.Value > d.TemperatureMeasuredMax))
+                        d.TemperatureMeasuredMax = r.Value;
+            }
+        foreach (var d in drives) d.Evaluate();
+    }
+
+    private static DriveHealthInfo? Match(List<DriveHealthInfo> drives, string hw) =>
+        drives.FirstOrDefault(x => Norm(x.Model) == Norm(hw) || Norm(hw).Contains(Norm(x.Model)) || Norm(x.Model).Contains(Norm(hw)));
+
     /// <summary>Remaining life / spare / temperature from LibreHardwareMonitor (reliable for NVMe).</summary>
     private static void ApplySensors(List<DriveHealthInfo> drives, SensorSnapshot? snap)
     {
         if (snap == null) return;
         foreach (var g in snap.All.Where(r => r.Kind == HwKind.Storage).GroupBy(r => r.Hardware))
         {
-            var d = drives.FirstOrDefault(x => Norm(x.Model) == Norm(g.Key) || Norm(g.Key).Contains(Norm(x.Model)) || Norm(x.Model).Contains(Norm(g.Key)));
+            var d = Match(drives, g.Key);
             if (d == null) continue;
             foreach (var r in g)
             {
                 if (r.Type == "Level" && r.Name.Contains("Percentage Used", StringComparison.OrdinalIgnoreCase)) d.LifeLeft = (int)Math.Clamp(100 - r.Value, 0, 100);
                 else if (r.Type == "Level" && r.Name.Contains("Remaining Life", StringComparison.OrdinalIgnoreCase)) d.LifeLeft = (int)Math.Clamp(r.Value, 0, 100);
                 else if (r.Type == "Level" && r.Name.Equals("Available Spare", StringComparison.OrdinalIgnoreCase)) d.AvailableSpare = (int)r.Value;
+                else if (r.Type == "Temperature" && IsThreshold(r.Name, out bool critical))
+                {
+                    if (r.Value is >= 40 and < 150) { if (critical) d.TemperatureCritical = r.Value; else d.TemperatureLimit = r.Value; }
+                }
                 else if (r.Type == "Temperature" && d.Temperature == null && r.Value is > 0 and < 150) d.Temperature = r.Value;
             }
         }

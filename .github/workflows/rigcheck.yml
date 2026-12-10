@@ -30,6 +30,12 @@ jobs:
           & dotnet selftest/RigCheck.dll --selftest --only "CPU auto"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      - name: Assessment regression tests (reported false alarms, v4)
+        shell: pwsh
+        run: |
+          & dotnet selftest/RigCheck.dll --selftest --checktests --demo-sensors
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: System check on the CI machine (WMI / event log / PCIe / SMART)
         shell: pwsh
         run: |
