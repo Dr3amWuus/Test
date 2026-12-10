@@ -17,8 +17,10 @@ QUELLE
 - Zum Klonen: prüfe, ob `gh auth status` oder ein SSH-Schlüssel für GitHub funktioniert. Wenn nicht,
   erkläre mir kurz, wie ich mich anmelde (z. B. `gh auth login`), und warte. Frag mich niemals nach
   Passwörtern im Chat.
-- Zielordner: /opt/rigcheck. Wenn es dort schon eine Installation gibt, aktualisiere sie mit
-  git pull und behalte die vorhandene .env und den Ordner data/.
+- Zielordner: /opt/rigcheck. Wenn es dort schon eine Installation gibt (Hub läuft bereits):
+  Schritt 2 überspringen, mit git pull aktualisieren, die vorhandene .env und den Ordner data/
+  behalten, `docker compose up -d --build` ausführen und direkt mit Schritt 4 weitermachen.
+  Prüfe dabei, ob in .env.example neue Einstellungen dazugekommen sind, und zeig sie mir.
 
 1. BESTANDSAUFNAHME
    - Betriebssystem, freier Speicher, Docker und „docker compose“ (v2) vorhanden? Fehlt etwas,
@@ -55,6 +57,8 @@ QUELLE
 4. PRÜFEN
    - `docker compose ps` muss „healthy“ zeigen. Danach muss `curl http://localhost:PORT/healthz` antworten.
    - `curl -H "X-RigCheck-Token: <TOKEN>" http://localhost:PORT/api/ping` liefert die hubName-Antwort.
+   - `GET /api/benchmarks` muss mit JSON antworten, z. B. `[]` bei einer neuen Installation. Ist ein
+     Passwort gesetzt, vorher das Login-Cookie holen.
    - Falls Benachrichtigungen eingerichtet sind, eine Testnachricht schicken:
      ohne Passwort `curl -X POST http://localhost:PORT/api/test-notification`. Mit Passwort vorher über
      POST /api/login {"password": "..."} ein Cookie holen. Frag mich, ob sie auf dem Handy angekommen ist.
@@ -62,7 +66,8 @@ QUELLE
      Container auszuführen (mcr.microsoft.com/dotnet/sdk:8.0, Netzwerk „host“, Repo als Volume):
      `dotnet run --project RigCheck -- --selftest --only RAM --step-seconds 20 --demo-sensors --report
       --hub http://localhost:PORT --token <TOKEN> --pc-name "Testplatz"`
-     Danach muss der „Testplatz“ in der Web-App erscheinen und der Bericht unter „Berichte“ liegen.
+     Danach muss der „Testplatz“ in der Web-App erscheinen, mit grünem Online-Punkt und IP-Adresse
+     sowie der Ampel-Bewertung (z. B. „IN ORDNUNG“). Der Bericht muss unter „Berichte“ liegen.
      Den Test-PC danach über die Web-App („PC aus der Liste entfernen“) oder
      DELETE /api/pcs/<id> wieder entfernen.
 
@@ -71,7 +76,10 @@ QUELLE
      RigCheckHub. Ausführbar machen.
 
 6. ZUSAMMENFASSUNG FÜR MICH (kurz, zum Abschreiben)
-   - In RigCheck unter „Fernüberwachung (Handy)“ eintragen: Server (LAN-IP:PORT) und Token
+   - In RigCheck unter „Fernüberwachung (Handy)“ eintragen: Server (LAN-IP:PORT) und Token.
+     Tipp: Mit „Einstellungen auf USB-Stick mitnehmen“ muss ich das nur einmal machen.
+   - Test vom Handy starten: RigCheck auf dem PC öffnen. Der PC erscheint dann in der Web-App als
+     „Online · bereit“ mit seiner IP. Antippen → Kunde, Notizen und Umfang wählen → Starten.
    - Handy: URL der Web-App, ggf. Passwort, und wie man sie als App installiert
      (iPhone: Teilen → Zum Home-Bildschirm; Android: Menü → App installieren)
    - ntfy: welches Thema ich in der ntfy-App abonnieren muss (bzw. Telegram-Hinweis)
