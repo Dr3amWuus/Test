@@ -64,7 +64,8 @@ public sealed class SystemCheckResult
             int jedec = Ram.Max(m => m.JedecMts);
             int gen = Ram.Max(m => m.DdrGen);
             string cfg = $"{Ram.Count}× {string.Join(" + ", Ram.GroupBy(m => m.Gb).Select(g => $"{g.Key:0} GB"))} @ {speed} MT/s";
-            if (rated > speed + 100)
+            if (speed <= 0) { } // speed not reported (e.g. virtual machine)
+            else if (rated > speed + 100)
                 f.Add(new Finding(Severity.Warning, "Arbeitsspeicher", $"RAM läuft mit {speed} statt {rated} MT/s",
                     "Laut Modulbezeichnung schafft der RAM mehr. Im BIOS das XMP-/EXPO-Profil aktivieren (danach erneut testen)."));
             else if (jedec > speed + 100)
@@ -88,7 +89,7 @@ public sealed class SystemCheckResult
                     f.Add(new Finding(Severity.Info, "Arbeitsspeicher", "RAM steckt in A1/B1",
                         "Bei 2 Modulen empfehlen die meisten Hersteller A2 + B2 (bessere Signalqualität) – bitte im Handbuch prüfen."));
             }
-            if (Ram.Select(m => (m.PartNumber, m.Gb)).Distinct().Count() > 1)
+            if (Ram.All(m => !string.IsNullOrWhiteSpace(m.PartNumber)) && Ram.Select(m => (m.PartNumber.Trim(), m.Gb)).Distinct().Count() > 1)
                 f.Add(new Finding(Severity.Info, "Arbeitsspeicher", "Unterschiedliche RAM-Module gemischt",
                     "Gemischte Module sind eine häufige Ursache für Instabilität mit XMP/EXPO."));
         }
@@ -114,7 +115,8 @@ public sealed class SystemCheckResult
         {
             if (name.Contains("Basic", StringComparison.OrdinalIgnoreCase))
                 f.Add(new Finding(Severity.Warning, "Grafikkarte", "Kein Grafiktreiber installiert", "Windows nutzt den Standard-Treiber – Treiber von NVIDIA/AMD/Intel installieren."));
-            else if (date is DateTime d && d < DateTime.Now.AddMonths(-12))
+            // Microsoft inbox drivers (Hyper-V, Remote Display …) carry a fixed 2006 date – not a real "old driver".
+            else if (date is DateTime d && d < DateTime.Now.AddMonths(-12) && d.Year > 2010 && !name.Contains("Microsoft", StringComparison.OrdinalIgnoreCase))
                 f.Add(new Finding(Severity.Info, "Grafikkarte", $"Grafiktreiber älter als ein Jahr ({d:MM/yyyy})", $"{name}: {version}"));
             else
                 f.Add(new Finding(Severity.Ok, "Grafikkarte", $"Grafiktreiber {version}{(date is DateTime dd ? $" vom {dd:dd.MM.yyyy}" : "")}", name));

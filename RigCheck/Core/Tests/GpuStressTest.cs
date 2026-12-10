@@ -163,15 +163,15 @@ void main(uint3 tid : SV_DispatchThreadID)
 }";
 
     private const string VramShader = @"
-cbuffer Params : register(b0) { uint Count; uint Pass; uint Phase; uint Stride; };
+cbuffer Params : register(b0) { uint Count; uint PassNo; uint Phase; uint Stride; };
 RWStructuredBuffer<uint> Buf    : register(u0);
 RWStructuredBuffer<uint> Errors : register(u1);
 
 uint pattern(uint i)
 {
-    uint x = i * 2654435761u ^ (Pass * 0x9E3779B9u);
+    uint x = i * 2654435761u ^ (PassNo * 0x9E3779B9u);
     x ^= x >> 15; x *= 0x2c1b3c6du; x ^= x >> 12; x *= 0x297a2d39u; x ^= x >> 15;
-    return (Pass & 1) ? ~x : x;
+    return (PassNo & 1) ? ~x : x;
 }
 
 [numthreads(256, 1, 1)]
