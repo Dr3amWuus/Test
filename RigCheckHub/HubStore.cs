@@ -44,6 +44,8 @@ public sealed class HubStore
     private readonly object _lock = new();
     private readonly Dictionary<string, PcState> _pcs = new();
     private readonly List<ReportInfo> _reports = new();
+    private readonly List<BenchmarkSample> _bench = new();
+    private readonly string _benchFile;
     private readonly HubConfig _cfg;
     private readonly string _stateFile, _reportDir;
     private DateTime _lastSave;
@@ -60,6 +62,8 @@ public sealed class HubStore
         _cfg = cfg;
         _stateFile = Path.Combine(cfg.DataDir, "state.json");
         _reportDir = Path.Combine(cfg.DataDir, "reports");
+        _benchFile = Path.Combine(cfg.DataDir, "benchmarks.json");
+        try { if (File.Exists(_benchFile)) _bench.AddRange(JsonSerializer.Deserialize<List<BenchmarkSample>>(File.ReadAllText(_benchFile), Json) ?? new()); } catch { }
         Directory.CreateDirectory(_reportDir);
         try
         {
@@ -129,18 +133,22 @@ public sealed class HubStore
                     // Only notify about runs that this hub saw running (not old results after a restart).
                     if (prev.Run?.Id == run.Id && prev.Run.Running)
                     {
-                        var (icon, prio, tag) = run.Result switch
+                        var (icon, prio, tag) = (run.Verdict ?? run.Result) switch
                         {
-                            "passed" or "notes" => ("✅", "default", "white_check_mark"),
-                            "failed" => ("❌", "high", "x"),
+                            "green" or "passed" or "notes" => ("✅", "default", "white_check_mark"),
+                            "yellow" => ("⚠️", "default", "warning"),
+                            "red" or "failed" => ("❌", "high", "x"),
                             _ => ("⏹️", "default", "stop_button"),
                         };
+                        var issues = run.Findings.Where(x => x.Severity is "critical" or "warning")
+                            .OrderBy(x => x.Severity == "critical" ? 0 : 1).Take(4).Select(x => "• " + x.Title).ToList();
                         string peaks = string.Join(" · ", new[]
                         {
                             run.CpuTempMax is double c ? $"CPU max {c:0} °C" : null,
                             run.GpuTempMax is double g ? $"GPU max {g:0} °C" : null,
                         }.Where(v => v != null));
-                        events.Add(new HubEvent($"{icon} {name}: {run.Title} fertig", $"{who}\n{run.ResultText}" + (peaks.Length > 0 ? "\n" + peaks : ""), prio, tag, s.PcId));
+                        events.Add(new HubEvent($"{icon} {name}: {run.Title} fertig",
+                            $"{who}\n{run.VerdictText ?? run.ResultText}" + (issues.Count > 0 ? "\n" + string.Join("\n", issues) : "") + (peaks.Length > 0 ? "\n" + peaks : ""), prio, tag, s.PcId));
                     }
                 }
             }
@@ -182,14 +190,47 @@ public sealed class HubStore
         return t.TotalHours >= 1 ? $"{(int)t.TotalHours} h {t.Minutes:00} min" : $"{t.Minutes} min";
     }
 
-    public bool Enqueue(string id, string type)
+    public bool Enqueue(string id, HubCommand cmd)
     {
         lock (_lock)
         {
             if (!_pcs.TryGetValue(id, out var pc)) return false;
             pc.Pending.RemoveAll(c => c.Type is "stop" or "start");
-            pc.Pending.Add(new HubCommand { Id = Guid.NewGuid().ToString("N")[..8], Type = type });
+            cmd.Id = Guid.NewGuid().ToString("N")[..8];
+            pc.Pending.Add(cmd);
             return true;
+        }
+    }
+
+    // ------------------------------------------------------------ benchmarks
+
+    public BenchmarkComparison AddBenchmark(BenchmarkSample s)
+    {
+        BenchmarkComparison cmp;
+        lock (_lock)
+        {
+            cmp = BenchmarkMath.Compare(_bench, s);
+            _bench.RemoveAll(x => x.RunId == s.RunId && x.Kind == s.Kind);
+            s.Time = DateTime.Now;
+            _bench.Add(s);
+            if (_bench.Count > 20000) _bench.RemoveRange(0, _bench.Count - 20000);
+            try { File.WriteAllText(_benchFile, JsonSerializer.Serialize(_bench, Json)); } catch { }
+        }
+        return cmp;
+    }
+
+    public object BenchmarkSummary()
+    {
+        lock (_lock)
+        {
+            return _bench.GroupBy(b => (b.Kind, Model: BenchmarkMath.NormalizeModel(b.Model)))
+                .Select(g =>
+                {
+                    var sc = g.Select(x => x.Score).OrderBy(x => x).ToList();
+                    double median = sc.Count % 2 == 1 ? sc[sc.Count / 2] : (sc[sc.Count / 2 - 1] + sc[sc.Count / 2]) / 2;
+                    return new { kind = g.Key.Kind, model = g.Key.Model, count = sc.Count, median = Math.Round(median), best = sc[^1], last = g.Max(x => x.Time) };
+                })
+                .OrderBy(x => x.kind).ThenByDescending(x => x.count).ToList();
         }
     }
 
@@ -245,13 +286,15 @@ public sealed class HubStore
 
     private static HubStatus Slim(HubStatus s) => new()
     {
-        PcId = s.PcId, PcName = s.PcName, Customer = s.Customer, AppVersion = s.AppVersion, System = s.System, Sensors = s.Sensors, SensorHint = s.SensorHint,
+        PcId = s.PcId, PcName = s.PcName, Customer = s.Customer, AppVersion = s.AppVersion, System = s.System, Sensors = s.Sensors, SensorHint = s.SensorHint, Ips = s.Ips,
         Run = s.Run == null ? null : new HubRun
         {
             Id = s.Run.Id, Title = s.Run.Title, IsCompleteCheck = s.Run.IsCompleteCheck, Running = s.Run.Running, Result = s.Run.Result,
             ResultText = s.Run.ResultText, Progress = s.Run.Progress, ElapsedSec = s.Run.ElapsedSec, RemainingSec = s.Run.RemainingSec,
             StepIndex = s.Run.StepIndex, StepName = s.Run.StepName, InPause = s.Run.InPause, Errors = s.Run.Errors,
             StartTime = s.Run.StartTime, EndTime = s.Run.EndTime, CpuTempMax = s.Run.CpuTempMax, GpuTempMax = s.Run.GpuTempMax,
+            Verdict = s.Run.Verdict, VerdictText = s.Run.VerdictText,
+            Findings = s.Run.Findings.Where(f => f.Severity is "warning" or "critical").Take(3).ToList(),
             Steps = s.Run.Steps.Select(x => new HubStep { Name = x.Name, State = x.State, Failed = x.Failed }).ToList(),
         },
     };
@@ -288,7 +331,7 @@ public sealed class HubStore
             info = new ReportInfo
             {
                 File = Path.GetFileName(path), PcId = pcId, PcName = pc?.Status.PcName ?? pcId, Customer = pc?.Status.Customer,
-                RunId = runId, Result = pc?.Status.Run?.Id == runId ? pc?.Status.Run?.Result : null, Time = DateTime.Now, Size = pdf.Length,
+                RunId = runId, Result = pc?.Status.Run?.Id == runId ? (pc?.Status.Run?.Verdict ?? pc?.Status.Run?.Result) : null, Time = DateTime.Now, Size = pdf.Length,
             };
             _reports.Add(info);
         }

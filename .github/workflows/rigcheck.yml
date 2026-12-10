@@ -30,10 +30,25 @@ jobs:
           & dotnet selftest/RigCheck.dll --selftest --only "CPU auto"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      - name: System check on the CI machine (WMI / event log / PCIe / SMART)
+        shell: pwsh
+        run: |
+          & dotnet selftest/RigCheck.dll --selftest --syscheck
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: GPU self test (compute / VRAM / 3D on the software renderer)
+        shell: pwsh
+        env:
+          RIGCHECK_ALLOW_WARP: '1'
+        run: |
+          & dotnet selftest/RigCheck.dll --selftest --only "GPU" --step-seconds 20
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Complete check self test (shortened) + PDF report via Edge
         shell: pwsh
         run: |
-          & dotnet selftest/RigCheck.dll --selftest --complete --report
+          $env:RIGCHECK_ALLOW_WARP = '1'
+          & dotnet selftest/RigCheck.dll --selftest --complete --step-seconds 10 --report
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory -Force -Path sample-report | Out-Null
           Copy-Item "$env:TEMP/rigcheck-reports/*" sample-report/

@@ -28,6 +28,7 @@ public static class CompleteCheck
         new("ram",      "Arbeitsspeicher",           "Mustertest über ~80 % des freien RAMs",                          true,  10, 30, 60),
         new("cpuram",   "CPU + Arbeitsspeicher",     "Speichercontroller unter CPU-Last",                              true,  5,  20, 30),
         new("gpu",      "Grafikkarte – Rechenlast",  "GPU-Kern mit Fehlerprüfung",                                     true,  10, 30, 60),
+        new("gpu3d",    "Grafikkarte – 3D-Last",     "Spielähnliche 3D-Last mit Bildfehler-Prüfung",                   true,  5,  15, 30),
         new("vram",     "Grafikkarte – VRAM",        "Grafikspeicher mit Mustertest",                                  true,  5,  10, 20),
         new("cpugpu",   "CPU + GPU (Netzteil)",      "Maximale Gesamtleistung: Netzteil, Kühlung, Gehäuse",            true,  10, 30, 60),
     };
@@ -96,6 +97,7 @@ public static class CompleteCheck
                     new RamStressTest { PercentOfFree = 60, Threads = Math.Max(1, Topology.LogicalCount / 2) },
                 },
                 "gpu" => () => Gpu(GpuTestMode.Compute) is { } g ? new StressTest[] { g } : null,
+                "gpu3d" => () => gpu == null ? null : new StressTest[] { new Gpu3dTest { AdapterIndex = gpu.Index, AdapterName = gpu.Name } },
                 "vram" => () => Gpu(GpuTestMode.Vram) is { } g ? new StressTest[] { g } : null,
                 "cpugpu" => () => Gpu(GpuTestMode.Compute) is { } g ? new StressTest[] { new CpuStressTest(), g } : null,
                 _ => () => null,

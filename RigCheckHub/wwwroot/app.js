@@ -2,7 +2,9 @@
 // RigCheck Hub – mobile web app (no framework, no build step).
 const $ = s => document.querySelector(s);
 const view = $('#view');
-const S = { tab: 'pcs', pc: null, overview: null, detail: null, reports: null, offlineSeconds: 45, needLogin: false, lastOk: 0, busy: false };
+const S = { tab: 'pcs', pc: null, overview: null, detail: null, reports: null, bench: null, offlineSeconds: 45, needLogin: false, lastOk: 0, busy: false,
+  form: { mode: 'preset', preset: 'standard', test: 'cpu', minutes: 30, customer: '', notes: '' }, formOpen: false };
+const VERDICT = { green: ['good', 'IN ORDNUNG'], yellow: ['warn', 'HINWEISE'], red: ['bad', 'FEHLER'], grey: ['idle', 'ABGEBROCHEN'] };
 const COL = { cpu: '#d6722a', gpu: '#4c9bf5' };
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,10 +35,27 @@ function pcState(p) {
     return { cls: 'run', label: run.inPause ? 'PAUSE' : 'LÄUFT', bar: '' };
   }
   if (run) {
-    const r = { passed: ['good', 'STABIL'], notes: ['good', 'STABIL'], failed: ['bad', 'FEHLER'], aborted: ['warn', 'ABGEBROCHEN'] }[run.result] || ['idle', 'BEREIT'];
+    const r = VERDICT[run.verdict] || { passed: ['good', 'STABIL'], notes: ['good', 'STABIL'], failed: ['bad', 'FEHLER'], aborted: ['warn', 'ABGEBROCHEN'] }[run.result] || ['idle', 'BEREIT'];
     return { cls: r[0], label: r[1] + (off ? ' · OFFLINE' : ''), bar: r[0] === 'idle' ? '' : r[0] };
   }
   return { cls: 'idle', label: off ? 'OFFLINE' : 'BEREIT', bar: '' };
+}
+
+function onlineLine(p) {
+  const st = p.status, on = p.secondsAgo <= S.offlineSeconds, ip = (st.ips || [])[0];
+  const busy = st.run && st.run.running;
+  return `<span class="dot ${on ? 'on' : 'off'}"></span>${on ? (busy ? 'Online · testet' : 'Online · bereit') : 'Offline · ' + ago(p.secondsAgo)}${ip ? ` · <span class="ip">${esc(ip)}</span>` : ''}`;
+}
+
+function findingsBlock(list, compact) {
+  if (!list || !list.length) return '';
+  const icon = { ok: ['✓', 'f-ok'], info: ['i', 'f-info'], warning: ['!', 'f-warn'], critical: ['✕', 'f-crit'] };
+  const order = { critical: 0, warning: 1, info: 2, ok: 3 };
+  const sorted = [...list].sort((a, b) => order[a.severity] - order[b.severity]);
+  const row = f => `<div class="fd"><span class="fi ${icon[f.severity][1]}">${icon[f.severity][0]}</span><div><div class="ft">${esc(f.title)}</div>${!compact && f.detail ? `<div class="fx">${esc(f.detail)}</div>` : ''}</div></div>`;
+  if (compact) return `<div class="fl">${sorted.map(row).join('')}</div>`;
+  const main = sorted.filter(f => f.severity !== 'ok'), ok = sorted.filter(f => f.severity === 'ok');
+  return `${main.map(row).join('')}${ok.length ? `<details class="oks"><summary>${ok.length} Prüfpunkte in Ordnung</summary>${ok.map(row).join('')}</details>` : ''}`;
 }
 
 function stepLine(run) {
@@ -46,7 +65,7 @@ function stepLine(run) {
     const what = run.inPause ? 'Abkühlpause' : esc(run.stepName || run.title);
     return run.isCompleteCheck && n > 1 ? `<b>Schritt ${i}/${n}</b> · ${what}` : `<b>${esc(run.title)}</b>`;
   }
-  return `<b>${esc(run.title)}</b> <span class="muted">· ${esc(run.resultText)}</span>`;
+  return `<b>${esc(run.title)}</b> <span class="muted">· ${esc(run.verdictText || run.resultText)}</span>`;
 }
 
 function progressBlock(run, state) {
@@ -190,9 +209,10 @@ function renderList() {
     const errors = run ? run.errors : 0;
     return `<div class="card pc" data-pc="${esc(p.id)}">
       <div class="row"><div class="grow"><div class="name">${esc(st.pcName)}</div>
-        <div class="sub">${esc(st.customer || st.system?.cpu || '')}${p.secondsAgo > 15 ? ' · ' + ago(p.secondsAgo) : ''}</div></div>
+        <div class="sub">${onlineLine(p)}</div>${st.customer ? `<div class="sub">${esc(st.customer)}</div>` : ''}</div>
         <span class="badge ${state.cls}">${state.label}</span></div>
       ${run ? `<div class="step">${stepLine(run)}</div>${progressBlock(run, state)}` : ''}
+      ${run && !run.running ? findingsBlock(run.findings, true) : ''}
       <div class="tiles">
         ${tile('CPU', num(s.cpuTemp), '°C', run?.cpuTempMax != null ? `max ${num(mx(run.cpuTempMax, run.running && s.cpuTemp))} °C` : '', spark(p.spark, 'ct', COL.cpu), '', COL.cpu)}
         ${tile('GPU', num(s.gpuTemp), '°C', run?.gpuTempMax != null ? `max ${num(mx(run.gpuTempMax, run.running && s.gpuTemp))} °C` : '', spark(p.spark, 'gt', COL.gpu), '', COL.gpu)}
@@ -216,7 +236,7 @@ function renderDetail() {
   let cmd = '';
   if (d.pendingCommand) cmd = `<div class="note">Befehl „${d.pendingCommand === 'stop' ? 'Stopp' : 'Start'}“ wird beim nächsten Kontakt übermittelt …</div>`;
   else if (running) cmd = `<div class="btns"><button class="btn stop" data-cmd="stop" ${online ? '' : 'disabled'}>■ Test stoppen</button></div>`;
-  else if (online) cmd = `<div class="btns"><button class="btn start" data-cmd="start">▶ Komplettcheck starten</button></div>`;
+  else if (online) cmd = startForm(st);
 
   const steps = run && run.steps.length > 1 ? `<h2>Testschritte</h2><div class="card"><ul class="steps">${run.steps.map((x, i) => {
     const cls = x.failed ? 'fail' : x.state;
@@ -231,13 +251,14 @@ function renderDetail() {
   view.innerHTML = `
     <div class="card">
       <div class="row"><div class="grow"><div class="name">${esc(st.pcName)}</div>
-        <div class="sub">${esc(st.customer || 'Kein Kunde eingetragen')} · ${ago(d.secondsAgo)}</div></div>
+        <div class="sub">${onlineLine(d)}</div><div class="sub">${esc(st.customer || 'Kein Kunde eingetragen')}</div></div>
         <span class="badge ${state.cls}">${state.label}</span></div>
       ${run ? `<div class="step">${stepLine(run)}</div>${progressBlock(run, state)}` : '<div class="step muted">Kein Test gelaufen.</div>'}
       ${st.sensorHint ? `<div class="note">${esc(st.sensorHint)}</div>` : ''}
       ${!online && running ? `<div class="note" style="color:#fca5a5;border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.1)">Der PC meldet sich seit ${dur(d.secondsAgo)} nicht mehr – Absturz, Neustart oder Netzwerkproblem?</div>` : ''}
     </div>
     ${cmd}
+    ${run && run.findings && run.findings.length ? `<h2>Bewertung</h2><div class="card verdict v-${esc(run.verdict || 'grey')}"><div class="vt">${esc(run.verdictText || run.resultText)}</div>${findingsBlock(run.findings, false)}</div>` : ''}
     <h2>Live-Werte</h2>
     <div class="card"><div class="tiles six" style="margin-top:0">
       ${tile('CPU-Temp.', num(s.cpuTemp), '°C', run?.cpuTempMax != null ? `max ${num(mx(run.cpuTempMax, run.running && s.cpuTemp))}` : '', '', '', COL.cpu)}
@@ -256,14 +277,48 @@ function renderDetail() {
     <div class="card"><dl class="kv">
       <dt>CPU</dt><dd>${esc(sys.cpu || '–')}</dd><dt>GPU</dt><dd>${esc(sys.gpu || '–')}</dd>
       <dt>RAM</dt><dd>${esc(sys.ram || '–')}</dd><dt>Mainboard</dt><dd>${esc(sys.board || '–')}</dd>
-      <dt>System</dt><dd>${esc(sys.os || '–')}</dd><dt>RigCheck</dt><dd>${esc(st.appVersion)}${d.remoteIp ? ' · ' + esc(d.remoteIp) : ''}</dd>
+      <dt>System</dt><dd>${esc(sys.os || '–')}</dd><dt>IP-Adressen</dt><dd>${esc((st.ips || []).join(', ') || d.remoteIp || '–')}</dd>
+      <dt>RigCheck</dt><dd>${esc(st.appVersion)}</dd>
     </dl><button class="danger" data-remove="${esc(d.id)}">PC aus der Liste entfernen</button></div>`;
   resizeCharts();
   const log = $('#log'); if (log) log.scrollTop = log.scrollHeight;
 }
 
+function startForm(st) {
+  const caps = st.caps, f = S.form;
+  if (!caps) return `<div class="btns"><button class="btn start" data-start="1">▶ Komplettcheck starten</button></div>`;
+  if (!S.formOpen) return `<div class="btns"><button class="btn start" data-open="1">▶ Test starten …</button></div>`;
+  if (!caps.tests.some(t => t.key === f.test)) f.test = caps.tests[0]?.key;
+  const t = caps.tests.find(x => x.key === f.test);
+  const presets = caps.presets.map(p => `<button type="button" class="seg ${f.mode === 'preset' && f.preset === p.key ? 'on' : ''}" data-preset="${p.key}">
+      <b>${esc(p.label)}</b><small>ca. ${dur(p.seconds)}</small></button>`).join('');
+  return `<div class="card form">
+    <div class="flabel">Kunde / Auftrag</div>
+    <input id="f-customer" value="${esc(f.customer)}" placeholder="z. B. Müller – Auftrag 4711" autocomplete="off">
+    <div class="flabel">Was soll getestet werden?</div>
+    <div class="segs">${presets}<button type="button" class="seg ${f.mode === 'single' ? 'on' : ''}" data-single="1"><b>Einzeltest</b><small>ein Test</small></button></div>
+    ${f.mode === 'single' ? `<div class="row" style="gap:10px;margin-top:10px">
+      <select id="f-test" class="grow">${caps.tests.map(x => `<option value="${x.key}" ${x.key === f.test ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+      ${t && t.timed ? `<input id="f-min" type="number" min="1" max="1440" value="${f.minutes}" style="width:76px"><span class="sub">Min.</span>` : '<span class="sub">automatisch</span>'}
+    </div>${t?.description ? `<div class="sub" style="white-space:normal;margin-top:6px">${esc(t.description)}</div>` : ''}` : ''}
+    <div class="flabel">Notizen (optional)</div>
+    <textarea id="f-notes" rows="2" placeholder="z. B. Kunde meldet Abstürze beim Spielen">${esc(f.notes)}</textarea>
+    <div class="btns" style="margin-top:12px"><button class="btn" data-close="1" style="flex:0 0 auto;padding:14px 18px">Abbrechen</button>
+      <button class="btn start" data-start="1">▶ Starten</button></div>
+    ${caps.gpu ? `<div class="sub" style="margin-top:8px">Grafikkarte: ${esc(caps.gpu)}</div>` : ''}
+  </div>`;
+}
+
+function readForm() {
+  const f = S.form, v = id => document.getElementById(id);
+  if (v('f-customer')) f.customer = v('f-customer').value;
+  if (v('f-notes')) f.notes = v('f-notes').value;
+  if (v('f-test')) f.test = v('f-test').value;
+  if (v('f-min')) f.minutes = Math.max(1, Math.min(1440, parseInt(v('f-min').value) || 30));
+}
+
 function repRow(r) {
-  const res = { passed: ['good', 'STABIL'], notes: ['good', 'STABIL'], failed: ['bad', 'FEHLER'], aborted: ['warn', 'ABGEBR.'] }[r.result];
+  const res = VERDICT[r.result] || { passed: ['good', 'STABIL'], notes: ['good', 'STABIL'], failed: ['bad', 'FEHLER'], aborted: ['warn', 'ABGEBR.'] }[r.result];
   return `<a class="rep" href="reports/${encodeURIComponent(r.file)}" target="_blank" rel="noopener">
     <span class="pdf">PDF</span><span class="grow"><div class="name" style="font-size:14.5px">${esc(r.customer || r.pcName)}</div>
     <div class="sub">${esc(r.pcName)} · ${dateTime(r.time)}${r.paperless ? ' · Paperless: ' + esc(r.paperless) : ''}</div></span>
@@ -287,8 +342,15 @@ function renderMore() {
     <h2>Benachrichtigungen</h2>
     <div class="card"><div class="sub" style="white-space:normal">Push-Nachricht bei Testende, erstem Fehler und wenn ein PC während des Tests nicht mehr antwortet.</div>
       <div class="btns" style="margin-top:10px"><button class="btn small" id="testnotify">Testnachricht senden</button></div><div class="sub" id="notifyres" style="margin-top:8px"></div></div>
+    <h2>Vergleichswerte (Benchmarks)</h2>
+    <div class="card" id="bench"><div class="sub">Lade …</div></div>
     <h2>Als App installieren</h2>
     <div class="card"><div class="sub" style="white-space:normal">iPhone: Teilen → <b>Zum Home-Bildschirm</b>. Android/Chrome: Menü ⋮ → <b>App installieren</b>.</div></div>`;
+  api('api/benchmarks').then(list => {
+    const el = $('#bench'); if (!el) return;
+    el.innerHTML = !list.length ? '<div class="sub" style="white-space:normal">Noch keine Messungen. Jeder Komplettcheck speichert die Benchmark-Werte – ab der zweiten gleichen CPU/GPU vergleicht RigCheck automatisch und warnt bei deutlich zu wenig Leistung.</div>'
+      : `<table class="bt"><tr><th>Modell</th><th class="n">Anzahl</th><th class="n">Ø</th><th class="n">Beste</th></tr>${list.map(b => `<tr><td>${esc(b.model)}<div class="sub">${b.kind === 'cpu' ? 'CPU · Punkte' : 'GPU · GFLOPS'}</div></td><td class="n">${b.count}</td><td class="n">${num(b.median)}</td><td class="n">${num(b.best)}</td></tr>`).join('')}</table>`;
+  }).catch(() => {});
   $('#testnotify').onclick = async () => {
     $('#notifyres').textContent = 'Sende …';
     try { const r = await api('api/test-notification', { method: 'POST' }); $('#notifyres').textContent = r.result; }
@@ -316,7 +378,9 @@ async function refresh() {
     $('#hubname').textContent = o.hubName === 'RigCheck Hub' ? 'Hub' : o.hubName;
     if (S.pc) S.detail = await api('api/pcs/' + encodeURIComponent(S.pc)).catch(e => { if (e.message === 'HTTP 404') { go(null); } return null; });
     if (S.tab === 'reports' && !S.pc) S.reports = await api('api/reports');
-    if (S.tab !== 'more' || !view.innerHTML) render();
+    const typing = S.formOpen && document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+    if (S.formOpen && !typing) readForm();
+    if ((S.tab !== 'more' || !view.innerHTML) && !typing) render();
   } catch (e) {
     if (S.needLogin) render();
   } finally { S.busy = false; updateConn(); }
@@ -329,6 +393,7 @@ function updateConn() {
 }
 
 function go(pc) {
+  if (pc !== S.pc) S.formOpen = false;
   S.pc = pc; S.detail = null;
   history.replaceState(null, '', pc ? '#pc=' + encodeURIComponent(pc) : '#' + S.tab);
   render(); refresh(); window.scrollTo(0, 0);
@@ -337,10 +402,36 @@ function go(pc) {
 view.addEventListener('click', async e => {
   const pc = e.target.closest('[data-pc]');
   if (pc) return go(pc.dataset.pc);
+  if (e.target.closest('[data-open]')) { S.formOpen = true; return render(); }
+  if (e.target.closest('[data-close]')) { readForm(); S.formOpen = false; return render(); }
+  const pr = e.target.closest('[data-preset]');
+  if (pr) { readForm(); S.form.mode = 'preset'; S.form.preset = pr.dataset.preset; return render(); }
+  if (e.target.closest('[data-single]')) {
+    readForm(); S.form.mode = 'single';
+    const t = S.detail?.status?.caps?.tests?.find(x => x.key === S.form.test); if (t?.timed) S.form.minutes = Math.round(t.seconds / 60);
+    return render();
+  }
+  const go2 = e.target.closest('[data-start]');
+  if (go2) {
+    readForm();
+    const f = S.form, caps = S.detail?.status?.caps;
+    let what;
+    const body = { type: 'start', customer: f.customer, notes: f.notes };
+    if (!caps) { what = 'Komplettcheck (wie am PC eingestellt)'; body.preset = 'custom'; }
+    else if (f.mode === 'single') {
+      const t = caps.tests.find(x => x.key === f.test); body.test = f.test; if (t?.timed) body.minutes = f.minutes;
+      what = `${t?.label}${t?.timed ? ` (${f.minutes} Min.)` : ''}`;
+    } else { const p = caps.presets.find(x => x.key === f.preset); body.preset = f.preset; what = `Komplettcheck „${p?.label}“ (ca. ${dur(p?.seconds)})`; }
+    if (!confirm(`${what} auf „${S.detail.status.pcName}“ starten?`)) return;
+    go2.disabled = true;
+    try { await api(`api/pcs/${encodeURIComponent(S.pc)}/command`, { method: 'POST', body: JSON.stringify(body) }); S.formOpen = false; S.form.notes = ''; }
+    catch { alert('Befehl konnte nicht gesendet werden.'); }
+    return refresh();
+  }
   const cmd = e.target.closest('[data-cmd]');
   if (cmd) {
     const t = cmd.dataset.cmd;
-    const q = t === 'stop' ? 'Test auf diesem PC wirklich stoppen?' : 'Komplettcheck auf diesem PC starten?\n(Es werden die in RigCheck gespeicherten Einstellungen verwendet.)';
+    const q = 'Test auf diesem PC wirklich stoppen?';
     if (!confirm(q)) return;
     cmd.disabled = true;
     await api(`api/pcs/${encodeURIComponent(S.pc)}/command`, { method: 'POST', body: JSON.stringify({ type: t }) }).catch(() => alert('Befehl konnte nicht gesendet werden.'));

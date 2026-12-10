@@ -57,7 +57,7 @@ bool WebOk(HttpContext ctx) =>
 app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path.Value ?? "";
-    bool isClientApi = path is "/api/ping" or "/api/status" or "/api/report";
+    bool isClientApi = path is "/api/ping" or "/api/status" or "/api/report" or "/api/benchmark";
     bool isPublic = path is "/api/login" or "/healthz" || !path.StartsWith("/api/") && !path.StartsWith("/reports/");
     if (isClientApi && !ClientOk(ctx)) { ctx.Response.StatusCode = 401; return; }
     if (!isClientApi && !isPublic && !WebOk(ctx)) { ctx.Response.StatusCode = 401; return; }
@@ -121,11 +121,20 @@ app.MapGet("/api/overview", () => Results.Json(new
 
 app.MapGet("/api/pcs/{id}", (string id) => store.Detail(id) is { } d ? Results.Json(d) : Results.NotFound());
 
-app.MapPost("/api/pcs/{id}/command", (string id, CommandRequest req) =>
+app.MapPost("/api/pcs/{id}/command", (string id, HubCommand cmd) =>
 {
-    if (req.Type is not ("stop" or "start")) return Results.BadRequest();
-    return store.Enqueue(id, req.Type) ? Results.Ok() : Results.NotFound();
+    if (cmd.Type is not ("stop" or "start")) return Results.BadRequest();
+    if (cmd.Preset is not (null or "quick" or "standard" or "thorough" or "custom")) return Results.BadRequest();
+    if (cmd.Minutes is < 1 or > 1440) return Results.BadRequest();
+    cmd.Customer = cmd.Customer?.Trim() is { Length: > 0 } c ? (c.Length > 120 ? c[..120] : c) : null;
+    cmd.Notes = cmd.Notes?.Trim() is { Length: > 0 } n ? (n.Length > 1000 ? n[..1000] : n) : null;
+    return store.Enqueue(id, cmd) ? Results.Ok() : Results.NotFound();
 });
+
+app.MapPost("/api/benchmark", (BenchmarkSample s) =>
+    string.IsNullOrWhiteSpace(s.Model) || s.Score <= 0 || s.Kind is not ("cpu" or "gpu") ? Results.BadRequest() : Results.Json(store.AddBenchmark(s)));
+
+app.MapGet("/api/benchmarks", () => Results.Json(store.BenchmarkSummary()));
 
 app.MapDelete("/api/pcs/{id}", (string id) => store.Remove(id) ? Results.Ok() : Results.NotFound());
 
@@ -147,4 +156,3 @@ await app.RunAsync();
 return 0;
 
 record LoginRequest(string? Password);
-record CommandRequest(string Type);

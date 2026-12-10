@@ -65,6 +65,23 @@ public sealed class TestRun
     public RunStep? Current => CurrentIndex >= 0 && CurrentIndex < Steps.Count ? Steps[CurrentIndex] : null;
     public bool InPause { get; private set; }
 
+    // ---- assessment (system check, WHEA, PCIe, benchmarks, traffic light) ----
+    /// <summary>Run the configuration check (RAM, PCIe, drivers, drives …) alongside the tests.</summary>
+    public bool RunSystemCheck { get; init; } = true;
+    public Checks.SystemCheckResult? Check { get; private set; }
+    /// <summary>Compares a benchmark result with earlier ones (hub or local history). Null = local history only.</summary>
+    public Func<Remote.BenchmarkSample, Remote.BenchmarkComparison?>? CompareBenchmark { get; set; }
+    public string? Customer { get; set; }
+    public List<(Remote.BenchmarkSample sample, Remote.BenchmarkComparison? cmp)> Benchmarks { get; } = new();
+    private readonly List<Checks.WheaEvent> _whea = new();
+    public IReadOnlyList<Checks.WheaEvent> WheaDuringRun { get { lock (_whea) return _whea.ToList(); } }
+    private readonly List<Checks.PcieInfo> _pcie = new();
+    public List<Checks.Finding> Findings { get; private set; } = new();
+    public Checks.Verdict Verdict { get; private set; } = Checks.Verdict.Grey;
+    public string VerdictText { get; private set; } = "";
+    /// <summary>True once findings and verdict are available (shortly after the last step).</summary>
+    public bool Assessed { get; private set; }
+
     public long ErrorCount => Steps.Sum(s => s.Session?.ErrorCount ?? 0);
     public IEnumerable<TestSession> Sessions => Steps.Where(s => s.Session != null).Select(s => s.Session!);
     public IEnumerable<StressTest> AllTests => Sessions.SelectMany(s => s.Tests);
@@ -142,6 +159,110 @@ public sealed class TestRun
     {
         StartTime = DateTime.Now;
         hub?.ResetStats();
+        var checkTask = RunSystemCheck ? Task.Run(() => { try { return Checks.SystemCheck.Run(hub?.Latest); } catch { return null; } }) : null;
+        using var monitorStop = new CancellationTokenSource();
+        var monitor = Task.Run(() => MonitorAsync(monitorStop.Token));
+        try { await RunStepsAsync(hub); }
+        finally
+        {
+            monitorStop.Cancel();
+            try { await monitor; } catch { }
+        }
+        var before = Result;
+        PollWhea(final: true);
+        Evaluate();
+        if (Result != before) Log($"##### Gesamtergebnis (nach Hardwarefehler-Prüfung): {ResultText} #####");
+
+        // ---- assessment ----
+        try
+        {
+            if (checkTask != null && await checkTask is { } chk)
+            {
+                Checks.Pcie.Merge(_pcie, chk.Pcie, underLoad: false);
+                chk.Pcie.Clear();
+                chk.Pcie.AddRange(_pcie);
+                Check = chk;
+            }
+            CollectBenchmarks();
+            Findings = Checks.Assessment.Evaluate(this, hub);
+            (Verdict, VerdictText) = Checks.Assessment.Verdict(this, Findings);
+            int warn = Findings.Count(f => f.Severity == Checks.Severity.Warning), crit = Findings.Count(f => f.Severity == Checks.Severity.Critical);
+            Log($"Bewertung: {VerdictText}" + (warn + crit > 0 ? $" ({crit} kritisch, {warn} Hinweise)" : ""));
+            foreach (var f in Findings.Where(f => f.Severity >= Checks.Severity.Warning)) Log($"  {(f.Severity == Checks.Severity.Critical ? "✖" : "⚠")} {f.Title}{(f.Detail != null ? " – " + f.Detail : "")}");
+        }
+        catch (Exception ex)
+        {
+            Log("Auswertung fehlgeschlagen: " + ex.Message);
+            (Verdict, VerdictText) = (Result == RunResult.Failed ? Checks.Verdict.Red : Checks.Verdict.Grey, ResultText);
+        }
+        Assessed = true;
+    }
+
+    private DateTime _wheaPolled;
+    private bool _wheaInjected;
+
+    /// <summary>Every 10 s: new WHEA hardware errors (→ error of the current step) and PCIe link speed under GPU load.</summary>
+    private async Task MonitorAsync(CancellationToken ct)
+    {
+        _wheaPolled = StartTime.AddSeconds(-2);
+        while (!ct.IsCancellationRequested)
+        {
+            try { await Task.Delay(10_000, ct); } catch (TaskCanceledException) { break; }
+            try
+            {
+                PollWhea(final: false);
+                var s = Current?.Session;
+                if (s != null && s.IsRunning && s.Elapsed.TotalSeconds > 6 && s.Tests.Any(t => t is Tests.GpuStressTest or Tests.Gpu3dTest))
+                    Checks.Pcie.Merge(_pcie, Checks.Pcie.Read(), underLoad: true);
+            }
+            catch { }
+        }
+    }
+
+    private void PollWhea(bool final)
+    {
+        var now = DateTime.Now;
+        var fresh = Checks.EventLogs.Whea(_wheaPolled);
+        var s = Current?.Session;
+        if (Checks.EventLogs.InjectWhea && !_wheaInjected && s != null && s.IsRunning && s.Elapsed.TotalSeconds > 15 && s.Tests.Any(t => t is Tests.CpuStressTest or Tests.GpuStressTest))
+        {
+            _wheaInjected = true;
+            fresh.Add(new Checks.WheaEvent(now, 19, Checks.WheaKind.Cpu, "Processor Core (simuliert)", "A corrected hardware error has occurred (simulated)."));
+        }
+        _wheaPolled = now.AddSeconds(-1);
+        foreach (var w in fresh.OrderBy(w => w.Time))
+        {
+            lock (_whea)
+            {
+                if (_whea.Any(x => x.Time == w.Time && x.Id == w.Id)) continue;
+                _whea.Add(w);
+            }
+            var target = Steps.Select(st => st.Session).LastOrDefault(ss => ss != null && ss.StartTime <= w.Time) ?? s;
+            if (target == null) continue;
+            if (w.IsInstability) target.ExternalError("WHEA", $"Hardwarefehler von Windows gemeldet: {w.KindText} – {w.Component}");
+            else target.Log($"[WHEA] Korrigierter Hardwarefehler: {w.KindText} – {w.Component}");
+        }
+    }
+
+    private void CollectBenchmarks()
+    {
+        var samples = new List<Remote.BenchmarkSample>();
+        if (AllTests.OfType<Tests.CpuBenchmark>().FirstOrDefault(b => b.Score > 0) is { } cb)
+            samples.Add(new Remote.BenchmarkSample { Kind = "cpu", Model = Hardware.SystemInfo.CpuName, Score = Math.Round(cb.Score), RunId = Id, PcId = MachineId.Value, PcName = Environment.MachineName, Customer = Customer });
+        if (AllTests.OfType<Tests.GpuStressTest>().FirstOrDefault(g => g.StopAfterSeconds > 0 && g.AverageGflops > 0) is { } gb)
+            samples.Add(new Remote.BenchmarkSample { Kind = "gpu", Model = gb.AdapterName, Score = Math.Round(gb.AverageGflops), RunId = Id, PcId = MachineId.Value, PcName = Environment.MachineName, Customer = Customer });
+        foreach (var smp in samples)
+        {
+            Remote.BenchmarkComparison? cmp = null;
+            var local = Checks.BenchmarkDb.AddAndCompare(smp);
+            try { cmp = CompareBenchmark?.Invoke(smp); } catch { }
+            if (cmp == null || cmp.Count < local.Count) cmp = local;
+            Benchmarks.Add((smp, cmp));
+        }
+    }
+
+    private async Task RunStepsAsync(SensorHub? hub)
+    {
         if (IsCompleteCheck)
         {
             Log($"##### {Title} gestartet – {Steps.Count} Schritte, geplant ca. {TestSession.Format(PlannedTotal)} #####");

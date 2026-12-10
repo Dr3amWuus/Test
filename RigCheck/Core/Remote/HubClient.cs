@@ -29,6 +29,7 @@ public sealed class HubClient : IDisposable
     public TimeSpan Interval { get; init; } = TimeSpan.FromSeconds(3);
     public Func<TestRun?> GetRun { get; init; } = () => null;
     public Func<string?> GetCustomer { get; init; } = () => null;
+    public Func<HubCaps?> GetCaps { get; init; } = () => null;
 
     /// <summary>Raised on a background thread for each command from the hub.</summary>
     public event Action<HubCommand>? CommandReceived;
@@ -152,6 +153,8 @@ public sealed class HubClient : IDisposable
             AppVersion = AppVersion,
             System = _system ??= DescribeSystem(),
             SensorHint = _hub.Hint,
+            Ips = LocalIps(),
+            Caps = SafeCaps(),
             Sensors = new HubSensors
             {
                 CpuTemp = R(snap?.CpuTemp), CpuPower = R(snap?.CpuPower), CpuClock = R(snap?.CpuClock, 0), CpuLoad = R(snap?.CpuLoad),
@@ -168,6 +171,56 @@ public sealed class HubClient : IDisposable
         return status;
     }
 
+    private HubCaps? SafeCaps() { try { return GetCaps(); } catch { return null; } }
+
+    private List<string>? _ips;
+    private DateTime _ipsTime;
+
+    /// <summary>IPv4 addresses of active network adapters (cached for 30 s).</summary>
+    public List<string> LocalIps()
+    {
+        if (_ips != null && DateTime.Now - _ipsTime < TimeSpan.FromSeconds(30)) return _ips;
+        var list = new List<(int prio, string ip)>();
+        try
+        {
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                int prio = ni.NetworkInterfaceType switch
+                {
+                    System.Net.NetworkInformation.NetworkInterfaceType.Ethernet => 0,
+                    System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211 => 1,
+                    _ => 2,
+                };
+                foreach (var a in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (a.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                    var ip = a.Address.ToString();
+                    if (ip.StartsWith("169.254.") || ip.StartsWith("127.")) continue;
+                    list.Add((prio, ip));
+                }
+            }
+        }
+        catch { }
+        _ipsTime = DateTime.Now;
+        return _ips = list.OrderBy(x => x.prio).Select(x => x.ip).Distinct().Take(4).ToList();
+    }
+
+    /// <summary>Stores a benchmark result on the hub and returns the comparison with other PCs (null if the hub is unreachable).</summary>
+    public BenchmarkComparison? CompareBenchmark(BenchmarkSample sample)
+    {
+        try
+        {
+            sample.PcId = PcId; sample.PcName = PcName;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var resp = _http.PostAsJsonAsync("api/benchmark", sample, Json, cts.Token).GetAwaiter().GetResult();
+            if (!resp.IsSuccessStatusCode) return null;
+            return resp.Content.ReadFromJsonAsync<BenchmarkComparison>(Json, cts.Token).GetAwaiter().GetResult();
+        }
+        catch { return null; }
+    }
+
     private static double? R(double? v, int digits = 1) => v.HasValue && double.IsFinite(v.Value) ? Math.Round(v.Value, digits) : null;
 
     private HubRun DescribeRun(TestRun run)
@@ -177,7 +230,8 @@ public sealed class HubClient : IDisposable
             Id = run.Id,
             Title = run.Title,
             IsCompleteCheck = run.IsCompleteCheck,
-            Running = run.IsRunning,
+            // stays "running" until the assessment (traffic light) is ready, so the hub reports the final result
+            Running = run.IsRunning || (run.EndTime != null && !run.Assessed),
             Result = run.Result switch
             {
                 RunResult.Passed => "passed", RunResult.PassedWithNotes => "notes", RunResult.Failed => "failed",
@@ -221,6 +275,15 @@ public sealed class HubClient : IDisposable
                 r.GpuTempMax = Max(r.GpuTempMax, hs.GpuTempMax);
             }
             r.Steps.Add(hs);
+        }
+        if (run.Assessed)
+        {
+            r.Verdict = Core.Checks.Ampel.Key(run.Verdict);
+            r.VerdictText = run.VerdictText;
+            r.Findings = run.Findings.Select(f => new HubFinding
+            {
+                Severity = f.Severity.ToString().ToLowerInvariant(), Category = f.Category, Title = f.Title, Detail = f.Detail,
+            }).ToList();
         }
         return r;
     }

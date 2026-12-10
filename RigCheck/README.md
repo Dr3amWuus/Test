@@ -20,8 +20,9 @@ Alle Tests laufen nacheinander, danach wird automatisch ein **Gesamtbericht als 
 | 7 | Arbeitsspeicher | 30 min | 10 | 60 |
 | 8 | CPU + Arbeitsspeicher | 20 min | 5 | 30 |
 | 9 | Grafikkarte – Rechenlast | 30 min | 10 | 60 |
-| 10 | Grafikkarte – VRAM | 10 min | 5 | 20 |
-| 11 | CPU + GPU (Netzteil) | 30 min | 10 | 60 |
+| 10 | Grafikkarte – 3D-Last (wie ein Spiel, mit Bildfehler-Prüfung) | 15 min | 5 | 30 |
+| 11 | Grafikkarte – VRAM | 10 min | 5 | 20 |
+| 12 | CPU + GPU (Netzteil) | 30 min | 10 | 60 |
 
 Jeder Schritt lässt sich abwählen und in der Dauer anpassen (wird gespeichert). Zwischen den Schritten gibt es
 eine kurze Abkühlpause. Nach einem Fehler läuft der Check standardmäßig weiter, damit der Bericht alles zeigt.
@@ -30,6 +31,23 @@ eine kurze Abkühlpause. Nach einem Fehler läuft der Check standardmäßig weit
 Leistung, Benchmark-Punkte, Datenträger-MB/s), Systemdaten inkl. RAM-Module, Testübersicht mit Maximalwerten pro
 Test, Details, Verlaufsdiagramme, alle Sensoren (min/Ø/max), Fehler und Protokoll. Der Speicherort ist frei
 wählbar, z. B. der **Paperless-Eingangsordner**. Das PDF wird mit dem in Windows enthaltenen Microsoft Edge erzeugt.
+
+## Automatische Auswertung (Ampel)
+
+Am Ende jedes Laufs bewertet RigCheck das Ergebnis selbst: **Grün** = in Ordnung, **Gelb** = stabil mit Hinweisen,
+**Rot** = Fehler/Handlungsbedarf. Dieselbe Ampel steht im Programm, im PDF und auf dem Handy. Geprüft wird:
+
+- **Stabilität:** Rechenfehler, Bildfehler, Abstürze, Temperaturlimits
+- **WHEA-Hardwarefehler:** Windows-Ereignisprotokoll während des Tests. Korrigierte CPU-/RAM-Fehler gelten als instabil,
+  auch wenn alle Tests „bestanden“ haben. Dazu kommen Bluescreens und unerwartete Neustarts der letzten 30 Tage.
+- **Temperaturen & Drosselung:** max. CPU/GPU, Hotspot-Abstand, Leerlauftemperatur, Taktabfall im Laufe eines Tests
+- **Benchmark-Vergleich:** Punktzahl gegen frühere Messungen des gleichen CPU-/GPU-Modells (lokal und auf dem Hub)
+- **Konfiguration** (läuft auch ohne Test, Seite „System & Prüfung“):
+  - RAM mit XMP/EXPO-Geschwindigkeit? Dual-Channel bzw. richtige Slots?
+  - PCIe-Anbindung der Grafikkarte/NVMe (unter Last gemessen, z. B. x8 statt x16)
+  - Grafiktreiber-Alter, Geräte ohne Treiber
+  - Windows aktiviert, Secure Boot, TPM, BIOS-Alter, freier Speicher auf C:
+- **Laufwerke (SMART):** Zustand, Restlebensdauer, ersetzte/schwebende Sektoren, Temperatur, Betriebsstunden
 
 ## Einzeltests
 
@@ -40,6 +58,7 @@ wählbar, z. B. der **Paperless-Eingangsordner**. Das PDF wird mit dem in Window
 | ↳ Variable Last | Schnelle Lastwechsel | Probleme der Spannungsversorgung (VRM / LLC) |
 | **Arbeitsspeicher** | Muster (Zufall, Moving Inversions, Adresstest, Walking Ones/Zeros, Schachbrett) über bis zu 95 % des freien RAMs | Defekte Module, instabiles XMP/EXPO, RAM-OC; zeigt gekippte Bits |
 | **Grafikkarte** | ~1 Mio. GPU-Threads (Direct3D 11 Compute) mit Ergebnisprüfung auf der GPU | Instabiles GPU-OC/UV, Kühlprobleme, Treiberabstürze (TDR) |
+| ↳ 3D-Rendering | Echte 3D-Szene (Geometrie, Texturen, Tiefenpuffer) wie ein Spiel; ein Referenzbild wird regelmäßig nachgerechnet und verglichen, mit FPS-Anzeige | Instabilitäten, die nur unter Spiele-Last auftreten (ersetzt FurMark/3DMark-Loops) |
 | ↳ VRAM | Füllt den Grafikspeicher mit Mustern und prüft ihn | Speicher-OC, defekter VRAM |
 | **Kombi-Tests** | CPU + GPU · CPU + RAM · CPU + GPU + RAM gleichzeitig | Zu schwaches/defektes Netzteil, Gehäusekühlung, instabiler Speichercontroller |
 | **Datenträger** | Schreiben/Lesen am Windows-Cache vorbei mit Datenprüfung | Datenfehler, Geschwindigkeit (MB/s) |
@@ -52,12 +71,21 @@ Außerdem:
 - **Sicherheitsabschaltung** bei einstellbarer CPU-/GPU-Temperatur
 - **PDF-Bericht** auch für jeden Einzeltest (Standard-Speicherort `Dokumente\RigCheck\Berichte`, änderbar)
 - Einstellungen (Speicherort, Techniker, Limits, Komplettcheck-Plan) werden in `%AppData%\RigCheck\settings.json` gespeichert
+- **USB-Stick-Modus:** Button „Einstellungen auf USB-Stick mitnehmen“ legt neben der exe den Ordner `RigCheck-Daten` an.
+  Danach nutzt RigCheck auf jedem PC dieselben Einstellungen (Hub, Techniker, Plan); jeder PC behält seinen eigenen Namen.
+- Während eines Tests geht der PC nicht in den Energiesparmodus
+- Die Einzeltests sind in der Seitenleiste einklappbar, damit standardmäßig nur der Komplettcheck sichtbar ist
 
 ## Fernüberwachung per Handy (RigCheck Hub)
 
 Mehrere Test-PCs gleichzeitig im Blick: RigCheck meldet seinen Status alle 3 s an den **RigCheck Hub** auf dem
-Heimserver. Das ist eine Web-App fürs Handy mit Live-Werten, Verlauf, Fernstopp und Fernstart, den PDF-Berichten und
-Push-Nachrichten bei Testende, Fehler oder Absturz.
+Heimserver. Das ist eine Web-App fürs Handy:
+
+- **PC-Liste wie bei Tailscale:** online/offline, IP-Adresse, „bereit“ oder „testet“, Ampel des letzten Tests
+- **Test vom Handy starten:** PC auswählen, Kunde/Auftrag und Notizen eintragen, Schnell/Standard/Gründlich oder
+  einen Einzeltest mit Dauer wählen. RigCheck muss auf dem PC nur geöffnet sein.
+- Live-Werte, Verlauf, Fernstopp, Bewertung mit Befunden, PDF-Berichte, Vergleichswerte (Benchmarks)
+- Push-Nachrichten bei Testende (mit Ampel), Fehler oder Absturz
 Einrichtung: siehe [`../RigCheckHub/README.md`](../RigCheckHub/README.md). Für Claude Code auf dem Server gibt es
 einen fertigen Prompt: [`../RigCheckHub/SERVER_PROMPT.md`](../RigCheckHub/SERVER_PROMPT.md).
 
@@ -87,7 +115,11 @@ Entwicklerwerkzeuge:
 dotnet run -- --selftest [--only "CPU auto"] [--report]   # Engines in der Konsole testen
 dotnet run -- --selftest --complete --report                # verkürzter Komplettcheck (6 s pro Schritt) + PDF
 RIGCHECK_INJECT_FAULTS=1 dotnet run -- --selftest           # simuliert Hardwarefehler -> prüft die Fehlererkennung
+dotnet run -- --selftest --syscheck                         # Konfigurations-/Gesundheitsprüfung ausgeben
 dotnet run -- --screenshot out.png --page Cpu [--run 5]     # Oberfläche mit Demo-Sensordaten rendern
+RIGCHECK_DEMO_CHECKS=1    # Beispiel-Systemprüfung mit typischen Befunden (XMP aus, alte HDD, Bluescreen …)
+RIGCHECK_INJECT_WHEA=1    # simuliert einen WHEA-Hardwarefehler während der Last
+RIGCHECK_ALLOW_WARP=1     # GPU-Tests auf dem Software-Renderer (z. B. CI ohne Grafikkarte)
 ```
 
 ## Aufbau
@@ -95,7 +127,8 @@ dotnet run -- --screenshot out.png --page Cpu [--run 5]     # Oberfläche mit De
 ```
 Core/Hardware   Systeminfos, CPU-Topologie, Thread-Pinning
 Core/Sensors    Sensoren (LibreHardwareMonitor unter Windows), Verlauf und Statistik
-Core/Tests      CPU-, RAM-, GPU-, Datenträger-Test, Benchmark
+Core/Tests      CPU-, RAM-, GPU- (Compute/VRAM/3D), Datenträger-Test, Benchmark
+Core/Checks     Systemprüfung (RAM, PCIe, Treiber, SMART, WHEA), Auswertung/Ampel, Benchmark-Vergleich
 Core/TestSession.cs  ein Testschritt: Dauer, Temperaturlimits, Ergebnis
 Core/TestRun.cs      Einzeltest oder Komplettcheck (mehrere Schritte), Gesamtergebnis
 Core/CompleteCheck.cs  Ablaufplan und Voreinstellungen des Komplettchecks

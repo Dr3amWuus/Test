@@ -32,7 +32,20 @@ public sealed class TestSession : ITestHost
     public string ResultText { get; private set; } = "";
     public bool IsRunning => Result == SessionResult.Running;
 
-    public long ErrorCount => Tests.Sum(t => t.ErrorCount);
+    public long ErrorCount => Tests.Sum(t => t.ErrorCount) + Interlocked.Read(ref _externalErrors);
+    private long _externalErrors;
+
+    /// <summary>Error reported from outside the tests (e.g. a WHEA hardware error from the Windows event log).</summary>
+    public void ExternalError(string source, string message)
+    {
+        Interlocked.Increment(ref _externalErrors);
+        if (Result is SessionResult.Passed or SessionResult.PassedManualStop or SessionResult.Aborted)
+        {
+            Result = SessionResult.Failed;
+            ResultText = $"FEHLGESCHLAGEN – {ErrorCount} Fehler erkannt.";
+        }
+        Error(source, message);
+    }
     private readonly List<TestError> _errors = new();
     public const int MaxStoredErrors = 500;
 

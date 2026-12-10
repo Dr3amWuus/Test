@@ -3,12 +3,17 @@
 Kleiner Server für den Heimserver. Die RigCheck-PCs melden alle 3 Sekunden ihren Status hierhin.
 Auf dem Handy siehst du dann alle laufenden Tests in einer Web-App, die sich als App installieren lässt.
 
+- **PC-Liste wie bei Tailscale:** online/offline, IP-Adresse, bereit/testet, Ampel des letzten Tests
 - Live-Übersicht aller PCs: aktueller Schritt, Fortschritt, Restzeit, CPU/GPU-Temperatur, Fehler
 - Detailansicht mit Temperatur- und Leistungsverlauf, allen Testschritten (inkl. Maximalwerten), Protokoll, Systemdaten
-- **Fernsteuerung:** Test stoppen oder Komplettcheck starten
+- **Fernsteuerung:** PC auswählen und Test starten (Kunde, Notizen, Schnell/Standard/Gründlich oder Einzeltest mit
+  Dauer) oder stoppen. RigCheck muss auf dem PC geöffnet und mit dem Hub verbunden sein.
+- **Bewertung:** Ampel und Befunde (WHEA, Drosselung, XMP, PCIe, SMART …) direkt in der App
+- **Vergleichswerte:** Benchmark-Ergebnisse pro CPU-/GPU-Modell werden gesammelt (Tab „Mehr“); RigCheck warnt, wenn
+  ein PC deutlich unter dem Durchschnitt gleicher Modelle liegt
 - **Berichte:** Die PDF-Berichte landen automatisch auf dem Server (Tab „Berichte“), auf Wunsch auch direkt in **Paperless-ngx**
 - **Push-Nachrichten** (ntfy oder Telegram):
-  - ✅ / ❌ wenn ein Test fertig ist, inkl. maximaler Temperaturen
+  - ✅ / ⚠️ / ❌ wenn ein Test fertig ist, mit Ampel, wichtigsten Befunden und maximalen Temperaturen
   - ⚠️ beim ersten Fehler
   - ⚡ wenn ein PC während des Tests nicht mehr antwortet (Absturz, Neustart, Netzteil)
 
@@ -65,5 +70,8 @@ dotnet run --project RigCheck -- --selftest --complete --step-seconds 20 --demo-
 ```
 
 API: `POST /api/status` und `POST /api/report` (Header `X-RigCheck-Token`), `GET /api/overview`,
-`GET /api/pcs/{id}`, `POST /api/pcs/{id}/command` (`stop` | `start`), `GET /api/reports`.
+`POST /api/benchmark` (Token), `GET /api/pcs/{id}`,
+`POST /api/pcs/{id}/command` (`{"type":"start","preset":"quick|standard|thorough|custom"}` oder
+`{"type":"start","test":"cpu","minutes":30}`, optional `customer`/`notes`; `{"type":"stop"}`), `GET /api/reports`,
+`GET /api/benchmarks`.
 Das Protokoll ist in `RigCheck/Core/Remote/HubProtocol.cs` definiert und wird von beiden Projekten genutzt.

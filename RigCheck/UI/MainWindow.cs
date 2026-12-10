@@ -11,6 +11,7 @@ using RigCheck.Core.Hardware;
 using RigCheck.Core.Sensors;
 using RigCheck.Core.Tests;
 using RigCheck.Remote;
+using RigCheck.Core.Checks;
 
 namespace RigCheck.UI;
 
@@ -66,6 +67,17 @@ public sealed class MainWindow : Window
     private CheckBox _hubEnabled = null!;
     private TextBox _hubUrl = null!, _hubToken = null!, _pcName = null!;
     private TextBlock _hubState = null!;
+    private volatile HubCaps? _caps;
+
+    // system check / assessment
+    private Control _systemPage = null!;
+    private StackPanel _checkList = null!;
+    private TextBlock _checkInfo = null!;
+    private Button _checkButton = null!;
+    private StackPanel _findingsPanel = null!;
+    private string? _findingsShownFor;
+    private readonly List<Control> _singleNav = new();
+    private uint _execState;
 
     // test settings controls
     private ComboBox _cpuKernel = null!, _cpuDataset = null!, _cpuPattern = null!;
@@ -221,6 +233,7 @@ public sealed class MainWindow : Window
         });
 
         void Group(string t) => stack.Children.Add(new TextBlock { Text = t, FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Palette.Muted, Margin = new Thickness(22, 12, 0, 4) });
+        bool single = false;
         void Nav(Page p, string title, string sub)
         {
             var b = new Button
@@ -232,19 +245,35 @@ public sealed class MainWindow : Window
             };
             b.Click += (_, _) => SelectPage(p);
             _nav[p] = b;
+            if (single) { _singleNav.Add(b); b.IsVisible = _cfg.ShowSingleTests; }
             stack.Children.Add(b);
         }
 
         Group("ALLES IN EINEM");
         Nav(Page.Complete, "Komplettcheck", "Alle Tests + PDF-Bericht");
-        Nav(Page.System, "System", "Hardware & Live-Werte");
-        Group("STRESSTESTS");
+        Nav(Page.System, "System & Prüfung", "Hardware, Konfiguration, SSD");
+        var toggle = new Button
+        {
+            Content = (_cfg.ShowSingleTests ? "▾" : "▸") + "  EINZELTESTS", FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Palette.Muted,
+            Background = Brushes.Transparent, Padding = new Thickness(0), Margin = new Thickness(22, 12, 0, 4), BorderThickness = new Thickness(0),
+        };
+        ToolTip.SetTip(toggle, "Einzelne Tests ein-/ausblenden");
+        toggle.Click += (_, _) =>
+        {
+            _cfg.ShowSingleTests = !_cfg.ShowSingleTests;
+            _cfg.Save();
+            toggle.Content = (_cfg.ShowSingleTests ? "▾" : "▸") + "  EINZELTESTS";
+            foreach (var c in _singleNav) c.IsVisible = _cfg.ShowSingleTests;
+        };
+        stack.Children.Add(toggle);
+        single = true;
         Nav(Page.Cpu, "CPU", "Rechenfehler, Hitze, Kerne");
         Nav(Page.Ram, "Arbeitsspeicher", "RAM / XMP / EXPO");
         Nav(Page.Gpu, "Grafikkarte", "GPU-Kern & VRAM");
         Nav(Page.Combined, "Kombi-Tests", "CPU+GPU · CPU+RAM · alles");
         Nav(Page.Disk, "Datenträger", "SSD / HDD prüfen");
         Nav(Page.Benchmark, "Benchmark", "CPU- / GPU-Leistung messen");
+        single = false;
         Group("AUSWERTUNG");
         Nav(Page.Sensors, "Sensoren", "Alle Werte, Min / Max");
         Nav(Page.Log, "Protokoll", "Vollständiges Log");
@@ -359,7 +388,8 @@ public sealed class MainWindow : Window
         var sysPanel = new StackPanel { Children = { Label("System", 20, Palette.Text, FontWeight.SemiBold), sys } };
         if (_hub.Hint != null)
             sysPanel.Children.Add(new Border { Background = Palette.B("#3a2a10"), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 6), Margin = new Thickness(0, 10, 0, 0), Child = Label(_hub.Hint, 12, Palette.Orange) });
-        _settings[Page.System] = sysPanel;
+        _settings[Page.System] = new Panel();
+        _systemPage = BuildSystemPage(sysPanel);
 
         // ---- CPU ----
         _cpuKernel = Combo(Kernels.Select(CpuKernels.DisplayName));
@@ -392,12 +422,12 @@ public sealed class MainWindow : Window
         var gpuNames = SystemInfo.Gpus.Select(g => $"{g.Name} ({SystemInfo.FormatBytes(g.DedicatedVideoMemory)})").ToList();
         if (gpuNames.Count == 0) gpuNames.Add("Keine Direct3D-11-Grafikkarte gefunden");
         _gpuAdapter = Combo(gpuNames);
-        _gpuMode = Combo(new[] { "Rechenlast – GPU-Kern (Hitze, Takt, Spannung)", "VRAM – Grafikspeicher prüfen" });
+        _gpuMode = Combo(new[] { "Rechenlast – GPU-Kern (Hitze, Takt, Spannung)", "VRAM – Grafikspeicher prüfen", "3D-Rendering – wie ein Spiel, mit Bildfehler-Prüfung" });
         _gpuLoad = Number(10, 100, 100, 5);
         _gpuVram = Number(10, 95, 80, 5);
         _settings[Page.Gpu] = SettingsCard("Grafikkarten-Test",
             "Rechenlast: rund eine Million GPU-Threads rechnen parallel, jedes Ergebnis wird auf Fehler geprüft – findet instabile GPU-Übertaktung/Undervolting und Kühlprobleme. " +
-            "VRAM: füllt den Grafikspeicher mit Mustern und prüft ihn (Speicher-OC, defekter VRAM). Ein Treiberabsturz wird ebenfalls als Fehler gewertet.",
+            "VRAM: füllt den Grafikspeicher mit Mustern und prüft ihn (Speicher-OC, defekter VRAM). 3D-Rendering: echte Spielelast über die ganze Grafik-Pipeline, Referenzbilder werden auf Bildfehler geprüft. Ein Treiberabsturz wird ebenfalls als Fehler gewertet.",
             Field("Grafikkarte", _gpuAdapter, null, 330),
             Field("Testart", _gpuMode, null, 300),
             Field("GPU-Last (%)", _gpuLoad, "Weniger als 100 % für eine schonende Prüfung", 120),
@@ -637,6 +667,7 @@ public sealed class MainWindow : Window
                 Label("STATUS", 10.5, Palette.Muted, FontWeight.SemiBold), _state, _step, _time, _progress,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 6, 0, 0), Children = { _errors, new TextBlock { Text = "Fehler", VerticalAlignment = VerticalAlignment.Center, Foreground = Palette.Muted, FontSize = 13 } } },
                 _live,
+                (_findingsPanel = new StackPanel { Spacing = 6, Margin = new Thickness(0, 4, 0, 0) }),
             },
         }));
 
@@ -723,9 +754,24 @@ public sealed class MainWindow : Window
             {
                 Label("FERNÜBERWACHUNG (HANDY)", 10.5, Palette.Muted, FontWeight.SemiBold),
                 Label("Zeigt Status, Temperaturen und Berichte in der RigCheck-Hub-Web-App auf dem Heimserver.", 11),
-                _hubEnabled, _hubUrl, _hubToken, _pcName, test, _hubState,
+                _hubEnabled, _hubUrl, _hubToken, _pcName, test, _hubState, PortableControl(),
             },
         };
+    }
+
+    private Control PortableControl()
+    {
+        if (AppSettings.IsPortable)
+            return Label("Portabel: Einstellungen liegen im Ordner „RigCheck-Daten“ neben RigCheck.exe – einfach den USB-Stick am nächsten PC einstecken.", 11, Palette.Green);
+        var b = new Button { Content = "Einstellungen auf USB-Stick mitnehmen", Padding = new Thickness(10, 3) };
+        ToolTip.SetTip(b, "Speichert Server, Token und Einstellungen im Ordner „RigCheck-Daten“ neben RigCheck.exe. Auf jedem PC, auf dem du RigCheck vom Stick startest, ist dann alles schon eingerichtet.");
+        b.Click += (_, _) =>
+        {
+            SaveHubSettings();
+            b.Content = _cfg.MakePortable() ? "✓ Gespeichert – ab jetzt portabel" : "Fehler: Ordner neben der exe ist schreibgeschützt";
+            b.IsEnabled = false;
+        };
+        return b;
     }
 
     private void SaveHubSettings()
@@ -753,8 +799,10 @@ public sealed class MainWindow : Window
             {
                 GetRun = () => _run,
                 GetCustomer = () => _customerText,
+                GetCaps = () => _caps,
             };
             c.CommandReceived += cmd => Dispatcher.UIThread.Post(() => OnHubCommand(cmd));
+            _caps = BuildCaps();
             _hubClient = c;
             c.Start();
             _hubState.Text = "Verbinde …"; _hubState.Foreground = Palette.Muted;
@@ -772,10 +820,27 @@ public sealed class MainWindow : Window
         }
         else if (cmd.Type == "start" && !running)
         {
-            SelectPage(Page.Complete);
-            StartOrStop();
-            _run?.Log("Gestartet per Fernsteuerung (Handy).");
+            if (cmd.Customer != null) { _customer.Text = cmd.Customer; _customerText = cmd.Customer; }
+            if (cmd.Notes != null) _notes.Text = cmd.Notes;
+            var run = BuildRemoteRun(cmd);
+            if (run == null) { _state.Text = "Fernstart: Test auf diesem PC nicht verfügbar."; return; }
+            if (run.IsCompleteCheck) SelectPage(Page.Complete);
+            run.Log($"Gestartet per Fernsteuerung (Handy): {run.Title}{(cmd.Preset != null && run.IsCompleteCheck ? $" ({cmd.Preset})" : "")}");
+            StartRun(run);
         }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint flags);
+
+    /// <summary>Prevents standby while a test runs or the PC is reachable from the phone.</summary>
+    private void KeepAwake(bool on)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        uint want = on ? 0x80000001u : 0x80000000u; // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        if (want == _execState) return;
+        _execState = want;
+        try { SetThreadExecutionState(want); } catch { }
     }
 
     private void UpdateHubState()
@@ -821,6 +886,7 @@ public sealed class MainWindow : Window
             b.BorderBrush = sel ? Palette.Accent : Brushes.Transparent;
         }
         if (p is Page.Sensors) _content.Content = _sensorsPage;
+        else if (p is Page.System) _content.Content = _systemPage;
         else if (p is Page.Log) _content.Content = _logPage;
         else
         {
@@ -872,6 +938,8 @@ public sealed class MainWindow : Window
             case Page.Ram: return new StressTest[] { new RamStressTest { PercentOfFree = Int(_ramPercent), Threads = Int(_ramThreads) } };
             case Page.Gpu:
                 {
+                    if (_gpuMode.SelectedIndex == 2)
+                        return SelectedGpu(_gpuAdapter) is { } g3 ? new StressTest[] { new Gpu3dTest { AdapterIndex = g3.Index, AdapterName = g3.Name } } : null;
                     var g = GpuFromUi(_gpuAdapter, _gpuMode.SelectedIndex == 1 ? GpuTestMode.Vram : GpuTestMode.Compute, Int(_gpuLoad), Int(_gpuVram));
                     return g == null ? null : new StressTest[] { g };
                 }
@@ -941,13 +1009,158 @@ public sealed class MainWindow : Window
                 GpuTempLimit = Int(_gpuLimit),
             };
         }
+        StartRun(run);
+    }
+
+    private void StartRun(TestRun run)
+    {
+        run.Customer = _customer.Text;
+        var hc = _hubClient;
+        run.CompareBenchmark = smp => hc?.CompareBenchmark(smp);
         _run = run;
         _logSmall.Text = "";
         _reportInfo.Text = "";
         _progress.Value = 0;
+        _findingsPanel.Children.Clear();
+        _findingsShownFor = null;
         _ = RunAsync(run);
         UpdateControls();
         Tick(force: true);
+    }
+
+    private static string TestDrive => OperatingSystem.IsWindows() ? (Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\") : Path.GetTempPath();
+
+    /// <summary>Creates the run for a start command from the phone (complete check with preset, or one single test).</summary>
+    private TestRun? BuildRemoteRun(HubCommand cmd)
+    {
+        var gpu = SelectedGpu(_checkGpu);
+        if (!string.IsNullOrEmpty(cmd.Test))
+        {
+            var info = CompleteCheck.Steps.FirstOrDefault(x => x.Key == cmd.Test);
+            if (info == null) return null;
+            var cfg = new CheckStepConfig { Key = info.Key, Enabled = true, Minutes = Math.Clamp(cmd.Minutes ?? info.Standard, 1, 24 * 60) };
+            var steps = CompleteCheck.Build(new List<CheckStepConfig> { cfg }, gpu, TestDrive);
+            return new TestRun(info.Name, false, steps) { StopOnError = _stopOnError.IsChecked == true, CpuTempLimit = Int(_cpuLimit), GpuTempLimit = Int(_gpuLimit) };
+        }
+        var config = cmd.Preset switch
+        {
+            "quick" => CompleteCheck.DefaultConfig(CompleteCheck.Preset.Quick),
+            "standard" => CompleteCheck.DefaultConfig(CompleteCheck.Preset.Standard),
+            "thorough" => CompleteCheck.DefaultConfig(CompleteCheck.Preset.Thorough),
+            _ => CurrentCheckConfig(),
+        };
+        var list = CompleteCheck.Build(config, gpu, TestDrive);
+        if (list.Count == 0) return null;
+        return new TestRun("Komplettcheck", true, list)
+        {
+            StopOnError = _stopOnError.IsChecked == true,
+            ContinueAfterError = _checkContinue.IsChecked == true,
+            CpuTempLimit = Int(_cpuLimit),
+            GpuTempLimit = Int(_gpuLimit),
+        };
+    }
+
+    /// <summary>What the phone may start on this PC (computed on the UI thread, read by the hub client).</summary>
+    private HubCaps BuildCaps()
+    {
+        bool hasGpu = SystemInfo.Gpus.Count > 0;
+        string[] gpuKeys = { "gpubench", "gpu", "gpu3d", "vram", "cpugpu" };
+        double Total(List<CheckStepConfig> cfg)
+        {
+            var on = cfg.Where(c => c.Enabled && (hasGpu || !gpuKeys.Contains(c.Key))).ToList();
+            return on.Sum(c => CompleteCheck.Estimate(CompleteCheck.Steps.First(i => i.Key == c.Key), c).TotalSeconds) + 20 * Math.Max(0, on.Count - 1);
+        }
+        var caps = new HubCaps { Gpu = SelectedGpu(_checkGpu)?.Name };
+        caps.Presets.Add(new HubOption { Key = "quick", Label = "Schnell", Seconds = Total(CompleteCheck.DefaultConfig(CompleteCheck.Preset.Quick)) });
+        caps.Presets.Add(new HubOption { Key = "standard", Label = "Standard", Seconds = Total(CompleteCheck.DefaultConfig(CompleteCheck.Preset.Standard)) });
+        caps.Presets.Add(new HubOption { Key = "thorough", Label = "Gründlich", Seconds = Total(CompleteCheck.DefaultConfig(CompleteCheck.Preset.Thorough)) });
+        caps.Presets.Add(new HubOption { Key = "custom", Label = "Wie am PC eingestellt", Seconds = Total(CurrentCheckConfig()) });
+        foreach (var i in CompleteCheck.Steps.Where(i => i.Key != "idle" && (hasGpu || !gpuKeys.Contains(i.Key))))
+            caps.Tests.Add(new HubOption
+            {
+                Key = i.Key, Label = i.Name, Description = i.Description, Timed = i.Timed,
+                Seconds = i.Timed ? i.Standard * 60 : CompleteCheck.Estimate(i, new CheckStepConfig { Key = i.Key }).TotalSeconds,
+            });
+        return caps;
+    }
+
+    // =====================================================================  system check page
+
+    private Control BuildSystemPage(Control sysPanel)
+    {
+        _checkList = new StackPanel { Spacing = 4, Margin = new Thickness(0, 10, 0, 0) };
+        _checkInfo = Label("", 12);
+        _checkButton = new Button { Content = "Erneut prüfen", Padding = new Thickness(12, 4) };
+        _checkButton.Click += async (_, _) => await RunSystemCheckAsync();
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        head.Children.Add(new StackPanel
+        {
+            Children =
+            {
+                Label("Systemprüfung", 20, Palette.Text, FontWeight.SemiBold),
+                Label("RAM-Takt & Dual-Channel, PCIe-Anbindung der Grafikkarte, Treiber, Windows, BIOS, SSD/HDD-Zustand und Abstürze der letzten 30 Tage. Läuft bei jedem Test automatisch mit und landet im Bericht.", 12.5),
+                _checkInfo,
+            },
+        });
+        Grid.SetColumn(_checkButton, 1);
+        _checkButton.VerticalAlignment = VerticalAlignment.Top;
+        head.Children.Add(_checkButton);
+        var page = new StackPanel
+        {
+            Spacing = 14,
+            Children = { Card(sysPanel, new Thickness(20, 16)), Card(new StackPanel { Children = { head, _checkList } }, new Thickness(20, 16)) },
+        };
+        Dispatcher.UIThread.Post(async () => { await Task.Delay(2500); await RunSystemCheckAsync(); });
+        return new ScrollViewer { Content = page };
+    }
+
+    private async Task RunSystemCheckAsync()
+    {
+        _checkButton.IsEnabled = false;
+        _checkInfo.Text = "Prüfe System …";
+        try
+        {
+            var r = await Task.Run(() => SystemCheck.Run(_hub.Latest));
+            _checkList.Children.Clear();
+            if (!r.Supported)
+            {
+                _checkInfo.Text = "Die Systemprüfung ist nur unter Windows verfügbar.";
+                return;
+            }
+            var f = r.Findings();
+            int warn = f.Count(x => x.Severity == Severity.Warning), crit = f.Count(x => x.Severity == Severity.Critical);
+            _checkInfo.Text = crit + warn == 0 ? $"Keine Auffälligkeiten · geprüft {r.Time:HH:mm} Uhr" : $"{crit} kritisch, {warn} Hinweis(e) · geprüft {r.Time:HH:mm} Uhr";
+            _checkInfo.Foreground = crit > 0 ? Palette.Red : warn > 0 ? Palette.Orange : Palette.Green;
+            foreach (var g in f.GroupBy(x => x.Category))
+            {
+                _checkList.Children.Add(Label(g.Key.ToUpperInvariant(), 10.5, Palette.Muted, FontWeight.SemiBold));
+                foreach (var x in g.OrderByDescending(x => x.Severity)) _checkList.Children.Add(FindingRow(x, 13));
+            }
+        }
+        catch (Exception ex) { _checkInfo.Text = "Prüfung fehlgeschlagen: " + ex.Message; }
+        finally { _checkButton.IsEnabled = true; }
+    }
+
+    private static Control FindingRow(Finding f, double size = 12)
+    {
+        var (icon, brush) = f.Severity switch
+        {
+            Severity.Ok => ("✓", Palette.Green),
+            Severity.Info => ("i", Palette.Accent),
+            Severity.Warning => ("!", Palette.Orange),
+            _ => ("✖", Palette.Red),
+        };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("22,*"), Margin = new Thickness(0, 1) };
+        g.Children.Add(new Border
+        {
+            Width = 17, Height = 17, CornerRadius = new CornerRadius(9), Background = brush, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0),
+            Child = new TextBlock { Text = icon, FontSize = 10.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        });
+        var text = new StackPanel { Children = { Label(f.Title, size, Palette.Text, f.Severity >= Severity.Warning ? FontWeight.SemiBold : FontWeight.Normal) } };
+        if (!string.IsNullOrEmpty(f.Detail)) text.Children.Add(Label(f.Detail, size - 1.5));
+        Grid.SetColumn(text, 1);
+        g.Children.Add(text);
+        return g;
     }
 
     private async Task RunAsync(TestRun run)
@@ -1018,6 +1231,8 @@ public sealed class MainWindow : Window
     {
         _tick++;
         if (_tick % 2 == 0) UpdateHubState();
+        if (_hubClient != null && _tick % 10 == 0) { try { _caps = BuildCaps(); } catch { } }
+        KeepAwake(_run?.IsRunning == true || _hubClient != null);
         var run = _run;
 
         if (run != null)
@@ -1064,15 +1279,30 @@ public sealed class MainWindow : Window
                     }
                 }
             }
+            else if (run.EndTime != null && !run.Assessed)
+            {
+                _state.Text = "Auswertung läuft …";
+                _state.Foreground = Palette.Accent;
+            }
             else if (run.EndTime != null)
             {
-                _state.Text = run.ResultText;
-                _state.Foreground = run.Result switch
+                _state.Text = run.VerdictText.Length > 0 ? run.VerdictText : run.ResultText;
+                _state.Foreground = run.Verdict switch
                 {
-                    RunResult.Passed or RunResult.PassedWithNotes => Palette.Green,
-                    RunResult.Failed => Palette.Red,
-                    _ => Palette.Orange,
+                    Verdict.Green => Palette.Green,
+                    Verdict.Red => Palette.Red,
+                    Verdict.Yellow => Palette.Orange,
+                    _ => Palette.Muted,
                 };
+                if (_findingsShownFor != run.Id)
+                {
+                    _findingsShownFor = run.Id;
+                    _findingsPanel.Children.Clear();
+                    var important = run.Findings.Where(x => x.Severity >= Severity.Warning).OrderByDescending(x => x.Severity).ToList();
+                    foreach (var x in important.Take(6)) _findingsPanel.Children.Add(FindingRow(x, 12));
+                    if (important.Count > 6) _findingsPanel.Children.Add(Label($"+ {important.Count - 6} weitere im Bericht", 11.5));
+                    if (important.Count == 0 && run.Findings.Count > 0) _findingsPanel.Children.Add(Label($"{run.Findings.Count(x => x.Severity == Severity.Ok)} Prüfpunkte in Ordnung – Details im Bericht.", 11.5, Palette.Green));
+                }
                 _step.Text = "";
                 _time.Text = $"{run.StartTime:HH:mm} – {run.EndTime:HH:mm} Uhr · Dauer {TestSession.Format(run.Elapsed)}";
                 if (run.Result is RunResult.Passed or RunResult.PassedWithNotes) _progress.Value = 1;

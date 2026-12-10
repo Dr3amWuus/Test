@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text;
+using RigCheck.Core.Checks;
 using RigCheck.Core.Hardware;
 using RigCheck.Core.Sensors;
 using RigCheck.Core.Tests;
@@ -162,7 +163,12 @@ tr{break-inside:avoid}th{background:#f4f5f7;font-weight:600}td.n,th.n{text-align
 .err{color:#b42318;font-family:Consolas,monospace;font-size:11.5px}
 .charts{display:grid;grid-template-columns:1fr 1fr;gap:10px}.chart{border:1px solid #e6e8ec;border-radius:8px;padding:6px 8px;break-inside:avoid}.chart b{font-size:12px}
 pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-space:pre-wrap}
-.foot{margin-top:24px;color:#9ca3af;font-size:11px}.page{break-before:page}");
+.foot{margin-top:24px;color:#9ca3af;font-size:11px}.page{break-before:page}
+.fd{display:flex;gap:9px;padding:5px 0;border-bottom:1px solid #f0f1f3;break-inside:avoid}.fd:last-child{border-bottom:0}
+.ic{flex:none;width:17px;height:17px;border-radius:50%;color:#fff;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.fd .t{font-weight:600}.fd .x{color:#4b5563;font-size:12px}.fd .c{color:#9ca3af;font-size:11px;margin-left:6px;font-weight:400}
+.oks{columns:2;column-gap:22px}.oks .fd{border-bottom:0;padding:2px 0}.oks .fd .t{font-weight:400}
+.box{border:1px solid #e6e8ec;border-radius:10px;padding:6px 14px;margin-top:8px}");
         sb.Append("</style></head><body>");
 
         // ---- header ----
@@ -170,7 +176,8 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         sb.Append($"<div class=\"sub\">{E(run.IsCompleteCheck ? "Komplettcheck" : run.Title)} · {run.StartTime:dd.MM.yyyy HH:mm} – {(run.EndTime ?? DateTime.Now):HH:mm} Uhr · Dauer {E(TestSession.Format(run.Elapsed))}</div></div>");
         if (!string.IsNullOrWhiteSpace(technician)) sb.Append($"<div class=\"by\">Geprüft von<br><b>{E(technician)}</b></div>");
         sb.Append("</div>");
-        sb.Append($"<div class=\"banner\" style=\"background:{ResultColor(run.Result)}\">{E(run.ResultText)}</div>");
+        string bannerColor = run.Assessed ? Ampel.Color(run.Verdict) : ResultColor(run.Result);
+        sb.Append($"<div class=\"banner\" style=\"background:{bannerColor}\">{E(run.Assessed && run.VerdictText.Length > 0 ? run.VerdictText : run.ResultText)}</div>");
 
         // ---- key values ----
         var tiles = new List<(string v, string l)>();
@@ -191,12 +198,36 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         var gpuBench = run.AllTests.OfType<GpuStressTest>().FirstOrDefault(g => g.StopAfterSeconds > 0 && g.AverageGflops > 0)
                        ?? run.AllTests.OfType<GpuStressTest>().FirstOrDefault(g => g.AverageGflops > 0);
         if (gpuBench != null) tiles.Add(($"{N(gpuBench.AverageGflops, "0")}", "GPU-Rechenleistung (GFLOPS)"));
+        var g3d = run.AllTests.OfType<Gpu3dTest>().FirstOrDefault(g => g.AverageFps > 0);
+        if (g3d != null) tiles.Add(($"{N(g3d.AverageFps, "0")} FPS", "GPU 3D-Last (Ø Bilder/s)"));
         var disk = run.AllTests.OfType<DiskStressTest>().FirstOrDefault(d => d.BestRead > 0);
         if (disk != null) tiles.Add(($"{N(disk.BestRead, "0")} / {N(disk.BestWrite, "0")}", "Datenträger Lesen / Schreiben (MB/s)"));
         tiles.Add(($"{run.ErrorCount}", "Fehler gesamt"));
         sb.Append("<div class=\"tiles\">");
         foreach (var (v, l) in tiles) sb.Append($"<div class=\"tile\"><b>{E(v)}</b><span>{E(l)}</span></div>");
         sb.Append("</div>");
+
+        // ---- assessment ----
+        if (run.Findings.Count > 0)
+        {
+            static string Icon(Severity v) => v switch
+            {
+                Severity.Ok => "<span class=ic style=\"background:#1f9d55\">✓</span>",
+                Severity.Info => "<span class=ic style=\"background:#3b82f6\">i</span>",
+                Severity.Warning => "<span class=ic style=\"background:#d08a12\">!</span>",
+                _ => "<span class=ic style=\"background:#d64545\">✕</span>",
+            };
+            string Row(Finding f, bool showDetail = true) =>
+                $"<div class=fd>{Icon(f.Severity)}<div><span class=t>{E(f.Title)}</span><span class=c>{E(f.Category)}</span>" +
+                (showDetail && !string.IsNullOrEmpty(f.Detail) ? $"<div class=x>{E(f.Detail)}</div>" : "") + "</div></div>";
+            var action = run.Findings.Where(f => f.Severity >= Severity.Warning).OrderByDescending(f => f.Severity).ToList();
+            var infos = run.Findings.Where(f => f.Severity == Severity.Info).ToList();
+            var oks = run.Findings.Where(f => f.Severity == Severity.Ok).ToList();
+            sb.Append("<h2>Bewertung</h2>");
+            if (action.Count > 0) sb.Append("<b>Handlungsbedarf</b><div class=box>" + string.Concat(action.Select(f => Row(f))) + "</div>");
+            if (infos.Count > 0) sb.Append("<div style=\"margin-top:10px\"><b>Hinweise</b></div><div class=box>" + string.Concat(infos.Select(f => Row(f))) + "</div>");
+            if (oks.Count > 0) sb.Append("<div style=\"margin-top:10px\"><b>In Ordnung</b></div><div class=\"box oks\">" + string.Concat(oks.Select(f => Row(f, false))) + "</div>");
+        }
 
         // ---- order ----
         if (!string.IsNullOrWhiteSpace(customer) || !string.IsNullOrWhiteSpace(notes))
@@ -210,13 +241,46 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         // ---- system ----
         sb.Append("<h2>System</h2><table>");
         sb.Append($"<tr><td class=k>Prozessor</td><td>{E(SystemInfo.CpuName)} ({Topology.PhysicalCount} Kerne / {Topology.LogicalCount} Threads, {E(SystemInfo.InstructionSets)})</td></tr>");
+        var chk = run.Check;
         sb.Append($"<tr><td class=k>Arbeitsspeicher</td><td>{E(SystemInfo.FormatBytes(totalRam))}");
-        foreach (var m in SystemInfo.MemoryModules()) sb.Append($"<br><span style=\"color:#6b7280\">{E(m)}</span>");
+        if (chk != null && chk.Ram.Count > 0)
+            foreach (var m in chk.Ram)
+                sb.Append($"<br><span style=\"color:#6b7280\">{E(m.Text)}{(m.RatedMts > 0 ? $" (Modul ausgelegt für {m.RatedMts} MT/s)" : "")}</span>");
+        else foreach (var m in SystemInfo.MemoryModules()) sb.Append($"<br><span style=\"color:#6b7280\">{E(m)}</span>");
         sb.Append("</td></tr>");
-        foreach (var g in SystemInfo.Gpus) sb.Append($"<tr><td class=k>Grafikkarte</td><td>{E(g.Name)} ({E(SystemInfo.FormatBytes(g.DedicatedVideoMemory))})</td></tr>");
+        foreach (var g in SystemInfo.Gpus)
+        {
+            var link = chk?.Pcie.FirstOrDefault(p => p.Kind == "GPU" && (p.Name.Contains(g.Name, StringComparison.OrdinalIgnoreCase) || g.Name.Contains(p.Name, StringComparison.OrdinalIgnoreCase)))
+                       ?? (chk?.Pcie.Count(p => p.Kind == "GPU") == 1 ? chk.Pcie.First(p => p.Kind == "GPU") : null);
+            var drv = chk?.GpuDrivers.FirstOrDefault(d => d.name.Contains(g.Name, StringComparison.OrdinalIgnoreCase) || g.Name.Contains(d.name, StringComparison.OrdinalIgnoreCase));
+            sb.Append($"<tr><td class=k>Grafikkarte</td><td>{E(g.Name)} ({E(SystemInfo.FormatBytes(g.DedicatedVideoMemory))})");
+            if (link != null) sb.Append($" · {E(link.Text)}{(link.CurWidth < link.MaxWidth || link.CurGen < link.MaxGen ? $" (möglich {E(link.MaxText)})" : "")}");
+            if (drv is { } d && d.name != null) sb.Append($"<br><span style=\"color:#6b7280\">Treiber {E(d.version)}{(d.date is DateTime dd ? $" vom {dd:dd.MM.yyyy}" : "")}</span>");
+            sb.Append("</td></tr>");
+        }
         sb.Append($"<tr><td class=k>Mainboard</td><td>{E(SystemInfo.Mainboard)}</td></tr>");
-        sb.Append($"<tr><td class=k>Betriebssystem</td><td>{E(SystemInfo.OsName)}</td></tr>");
+        string winExtra = chk == null ? "" : string.Join(" · ", new[]
+        {
+            chk.WindowsActivated is bool a ? (a ? "aktiviert" : "nicht aktiviert") : null,
+            chk.SecureBoot is bool sbt ? $"Secure Boot {(sbt ? "an" : "aus")}" : null,
+            chk.Tpm != null ? $"TPM {chk.Tpm}" : null,
+        }.Where(x => x != null));
+        sb.Append($"<tr><td class=k>Betriebssystem</td><td>{E(SystemInfo.OsName)}{(winExtra.Length > 0 ? " · " + E(winExtra) : "")}</td></tr>");
         sb.Append("</table>");
+
+        // ---- drives ----
+        if (chk != null && chk.Drives.Count > 0)
+        {
+            sb.Append("<h2>Laufwerke</h2><table><tr><th>Laufwerk</th><th>Typ</th><th>Zustand</th><th class=n>Lebensdauer</th><th class=n>Betriebsstd.</th><th class=n>Temp.</th><th>Auffälligkeiten</th></tr>");
+            foreach (var d in chk.Drives)
+            {
+                string col = d.Severity switch { Severity.Critical => "#d64545", Severity.Warning => "#d08a12", _ => "#1f9d55" };
+                sb.Append($"<tr><td>{E(d.Name)}</td><td>{E($"{d.Bus} {d.Media}".Trim())}</td><td><span class=pill style=\"background:{col}\">{E(d.State)}</span></td>");
+                sb.Append($"<td class=n>{(d.LifeLeft is int l ? $"{l} %" : "–")}</td><td class=n>{(d.PowerOnHours is long h ? h.ToString("N0", De) : "–")}</td><td class=n>{N(d.Temperature, "0", "°C")}</td>");
+                sb.Append($"<td>{E(string.Join("; ", d.Notes))}</td></tr>");
+            }
+            sb.Append("</table>");
+        }
 
         // ---- step overview ----
         sb.Append("<h2>Testübersicht</h2><table><tr><th>#</th><th>Test</th><th class=n>Dauer</th><th>Ergebnis</th><th class=n>Fehler</th><th class=n>CPU max</th><th class=n>CPU W</th><th class=n>GPU max</th><th class=n>GPU W</th></tr>");
@@ -285,6 +349,16 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
                 string fmt = st.Last.Unit == "V" ? "0.000" : st.Last.Unit is "MHz" or "U/min" ? "0" : "0.0";
                 sb.Append($"<tr><td>{E(st.Last.Hardware)}</td><td>{E(st.Last.Name)}</td><td class=n>{N(st.Min, fmt)} {E(st.Last.Unit)}</td><td class=n>{N(st.Avg, fmt)} {E(st.Last.Unit)}</td><td class=n>{N(st.Max, fmt)} {E(st.Last.Unit)}</td></tr>");
             }
+            sb.Append("</table>");
+        }
+
+        // ---- WHEA ----
+        var whea = run.WheaDuringRun;
+        if (whea.Count > 0)
+        {
+            sb.Append($"<h2>Hardwarefehler laut Windows (WHEA) während des Tests ({whea.Count})</h2><table>");
+            foreach (var w in whea.Take(50))
+                sb.Append($"<tr><td style=\"width:70px\">{w.Time:HH:mm:ss}</td><td style=\"width:170px\">{E(w.KindText)}</td><td>{E(w.Component)}</td></tr>");
             sb.Append("</table>");
         }
 

@@ -7,7 +7,7 @@ namespace RigCheck.UI;
 
 /// <summary>
 /// Developer tool: renders the main window off-screen with demo sensor data and saves a PNG.
-/// Usage: RigCheck --screenshot out.png [--page Cpu] [--run seconds]
+/// Usage: RigCheck --screenshot out.png [--page Cpu] [--run seconds] [--serve seconds]
 /// </summary>
 public static class Screenshot
 {
@@ -43,6 +43,16 @@ public static class Screenshot
                 w.Tick(force: true);
                 Thread.Sleep(250);
             }
+        }
+        // --serve N: keep the window "alive" for N seconds (hub connection, remote commands) before the screenshot.
+        int serveSeconds = int.Parse(Arg("--serve", "0"));
+        var serveEnd = DateTime.Now.AddSeconds(serveSeconds);
+        while (DateTime.Now < serveEnd)
+        {
+            hub.SampleOnce();
+            Dispatcher.UIThread.RunJobs();
+            w.Tick(force: true);
+            Thread.Sleep(500);
         }
         Dispatcher.UIThread.RunJobs();
         w.Tick(force: true);

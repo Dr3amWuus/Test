@@ -22,18 +22,68 @@ public sealed class AppSettings
     public string HubUrl { get; set; } = "";
     public string HubToken { get; set; } = "";
     /// <summary>Name shown in the phone app (default: computer name).</summary>
-    public string PcName { get; set; } = "";
-    /// <summary>Stable id of this installation, so the hub can tell PCs apart.</summary>
-    public string PcId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string PcName
+    {
+        get => PcNames.TryGetValue(MachineId.Value, out var n) ? n : "";
+        set { if (string.IsNullOrWhiteSpace(value)) PcNames.Remove(MachineId.Value); else PcNames[MachineId.Value] = value.Trim(); }
+    }
+    /// <summary>Display names per computer (the settings may be shared via USB stick).</summary>
+    public Dictionary<string, string> PcNames { get; set; } = new();
+    /// <summary>Single tests are hidden behind "Einzeltests" in the sidebar unless expanded.</summary>
+    public bool ShowSingleTests { get; set; }
 
-    private static string FilePath
+    /// <summary>Stable id of this PC (derived from the Windows installation, never stored – the settings may travel on a USB stick).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string PcId => MachineId.Value;
+
+    private static string AppDataFolder
     {
         get
         {
             string dir = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
-            return Path.Combine(dir, "RigCheck", "settings.json");
+            return Path.Combine(dir, "RigCheck");
         }
+    }
+
+    /// <summary>Folder "RigCheck-Daten" next to RigCheck.exe (portable mode, e.g. on a USB stick).</summary>
+    public static string PortableFolder => Path.Combine(Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory, "RigCheck-Daten");
+
+    /// <summary>Portable if the folder next to the exe exists or the exe runs from a removable drive.</summary>
+    public static bool IsPortable
+    {
+        get
+        {
+            try
+            {
+                if (Directory.Exists(PortableFolder)) return true;
+                if (!OperatingSystem.IsWindows()) return false;
+                var root = Path.GetPathRoot(PortableFolder);
+                return root != null && new DriveInfo(root).DriveType == DriveType.Removable;
+            }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>Where settings and the local benchmark history are stored.</summary>
+    public static string Folder => IsPortable ? PortableFolder : AppDataFolder;
+
+    private static string FilePath => Path.Combine(Folder, "settings.json");
+
+    /// <summary>Switches to portable mode: copies the settings next to the exe.</summary>
+    public bool MakePortable()
+    {
+        try
+        {
+            Directory.CreateDirectory(PortableFolder);
+            var bench = Path.Combine(AppDataFolder, "benchmarks.json");
+            var target = Path.Combine(PortableFolder, "benchmarks.json");
+            if (File.Exists(bench) && !File.Exists(target)) File.Copy(bench, target);
+            Save();
+            return true;
+        }
+        catch { return false; }
     }
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -43,20 +93,10 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(FilePath))
-                return Ensure(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings());
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings();
         }
         catch { }
-        return Ensure(new AppSettings());
-    }
-
-    private static AppSettings Ensure(AppSettings s)
-    {
-        if (string.IsNullOrWhiteSpace(s.PcId))
-        {
-            s.PcId = Guid.NewGuid().ToString("N")[..16];
-            s.Save();
-        }
-        return s;
+        return new AppSettings();
     }
 
     public void Save()
@@ -67,5 +107,30 @@ public sealed class AppSettings
             File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
         }
         catch { }
+    }
+}
+
+/// <summary>Stable, anonymous id of this computer (hash of the Windows MachineGuid / Linux machine-id).</summary>
+public static class MachineId
+{
+    private static string? _value;
+    public static string Value => _value ??= Compute();
+
+    private static string Compute()
+    {
+        string? raw = null;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography");
+                raw = k?.GetValue("MachineGuid") as string;
+            }
+            else if (File.Exists("/etc/machine-id")) raw = File.ReadAllText("/etc/machine-id").Trim();
+        }
+        catch { }
+        raw ??= Environment.MachineName;
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("rigcheck|" + raw));
+        return Convert.ToHexString(hash)[..16].ToLowerInvariant();
     }
 }

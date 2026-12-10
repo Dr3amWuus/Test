@@ -14,6 +14,36 @@ public sealed class HubStatus
     /// <summary>Last lines of the test protocol.</summary>
     public List<string> Log { get; set; } = new();
     public string? SensorHint { get; set; }
+    /// <summary>IPv4 addresses of the PC (LAN / VPN).</summary>
+    public List<string> Ips { get; set; } = new();
+    /// <summary>What can be started remotely on this PC.</summary>
+    public HubCaps? Caps { get; set; }
+}
+
+public sealed class HubCaps
+{
+    public List<HubOption> Presets { get; set; } = new();
+    public List<HubOption> Tests { get; set; } = new();
+    public string? Gpu { get; set; }
+}
+
+public sealed class HubOption
+{
+    public string Key { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string? Description { get; set; }
+    /// <summary>Estimated duration (presets) or default minutes × 60 (timed tests); 0 = ends by itself.</summary>
+    public double Seconds { get; set; }
+    public bool Timed { get; set; }
+}
+
+public sealed class HubFinding
+{
+    /// <summary>ok | info | warning | critical</summary>
+    public string Severity { get; set; } = "ok";
+    public string Category { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string? Detail { get; set; }
 }
 
 public sealed class HubSystem
@@ -46,6 +76,10 @@ public sealed class HubRun
     public double? CpuTempMax { get; set; }
     public double? GpuTempMax { get; set; }
     public List<HubStep> Steps { get; set; } = new();
+    /// <summary>Traffic light after the run: green | yellow | red | grey (null while running).</summary>
+    public string? Verdict { get; set; }
+    public string? VerdictText { get; set; }
+    public List<HubFinding> Findings { get; set; } = new();
 }
 
 public sealed class HubStep
@@ -84,12 +118,66 @@ public sealed class HubReply
 public sealed class HubCommand
 {
     public string Id { get; set; } = "";
-    /// <summary>stop | start (start = Komplettcheck with the PC's saved configuration)</summary>
+    /// <summary>stop | start</summary>
     public string Type { get; set; } = "";
+    /// <summary>Start: quick | standard | thorough | custom (= as configured on the PC). Ignored if <see cref="Test"/> is set.</summary>
+    public string? Preset { get; set; }
+    /// <summary>Start a single test instead of the complete check (key of a complete-check step, e.g. "cpu", "gpu3d").</summary>
+    public string? Test { get; set; }
+    public int? Minutes { get; set; }
+    public string? Customer { get; set; }
+    public string? Notes { get; set; }
 }
 
 public static class HubProtocol
 {
     public const string TokenHeader = "X-RigCheck-Token";
     public const int Version = 1;
+}
+
+/// <summary>One benchmark result, stored by the hub (and locally) to compare PCs with the same hardware.</summary>
+public sealed class BenchmarkSample
+{
+    /// <summary>cpu | gpu</summary>
+    public string Kind { get; set; } = "";
+    public string Model { get; set; } = "";
+    public double Score { get; set; }
+    public string RunId { get; set; } = "";
+    public string PcId { get; set; } = "";
+    public string PcName { get; set; } = "";
+    public string? Customer { get; set; }
+    public string? Extra { get; set; }
+    public DateTime Time { get; set; } = DateTime.Now;
+}
+
+public sealed class BenchmarkComparison
+{
+    /// <summary>Number of other results for the same model.</summary>
+    public int Count { get; set; }
+    public double Median { get; set; }
+    public double Best { get; set; }
+    /// <summary>Score / median.</summary>
+    public double Ratio { get; set; }
+}
+
+public static class BenchmarkMath
+{
+    public static string NormalizeModel(string model)
+    {
+        var s = model.Replace("(R)", "").Replace("(TM)", "").Replace("(tm)", "").Replace(" CPU", "");
+        int at = s.IndexOf(" @ ", StringComparison.Ordinal);
+        if (at > 0) s = s[..at];
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"\s+(\d+-Core|\d+-Kern) Processor$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ").Trim();
+    }
+
+    /// <summary>Compares a new result with earlier results of the same kind/model (excluding the same run).</summary>
+    public static BenchmarkComparison Compare(IEnumerable<BenchmarkSample> all, BenchmarkSample s)
+    {
+        var others = all.Where(x => x.Kind == s.Kind && NormalizeModel(x.Model) == NormalizeModel(s.Model) && x.RunId != s.RunId && x.Score > 0)
+                        .Select(x => x.Score).OrderBy(x => x).ToList();
+        if (others.Count == 0) return new BenchmarkComparison();
+        double median = others.Count % 2 == 1 ? others[others.Count / 2] : (others[others.Count / 2 - 1] + others[others.Count / 2]) / 2;
+        return new BenchmarkComparison { Count = others.Count, Median = median, Best = others[^1], Ratio = median > 0 ? s.Score / median : 0 };
+    }
 }

@@ -13,6 +13,12 @@ public enum GpuTestMode { Compute, Vram }
 /// <summary>Direct3D 11 device helpers (Windows only).</summary>
 public static class GpuDevice
 {
+    /// <summary>Developer switch (env RIGCHECK_ALLOW_WARP=1): use the software renderer, e.g. on CI machines without GPU.</summary>
+    public static readonly bool AllowSoftware = Environment.GetEnvironmentVariable("RIGCHECK_ALLOW_WARP") == "1";
+
+    public static byte[] CompileBytes(string hlsl, string entry, string profile) =>
+        Compiler.Compile(hlsl, entry, "rigcheck.hlsl", profile, ShaderFlags.OptimizationLevel3, EffectFlags.None).ToArray();
+
     public static List<GpuAdapterInfo> EnumerateAdapters()
     {
         var list = new List<GpuAdapterInfo>();
@@ -22,7 +28,8 @@ public static class GpuDevice
             using (adapter)
             {
                 var d = adapter.Description1;
-                if ((d.Flags & AdapterFlags.Software) != 0 || d.VendorId == 0x1414) continue; // skip WARP / Basic Render Driver
+                // skip WARP / Basic Render Driver (allowed for automated tests on machines without GPU)
+                if (((d.Flags & AdapterFlags.Software) != 0 || d.VendorId == 0x1414) && !AllowSoftware) continue;
                 list.Add(new GpuAdapterInfo((int)i, d.Description.Trim(), (ulong)(nuint)d.DedicatedVideoMemory, d.VendorId));
             }
         }

@@ -50,6 +50,14 @@ public static class Program
             : OperatingSystem.IsWindows() ? SensorHub.CreateDefaultProvider() : new LinuxSensorProvider();
         using var hub = new SensorHub(provider);
         string? Arg(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
+        if (args.Contains("--syscheck"))
+        {
+            // Prints the automatic configuration / health check of this machine.
+            hub.SampleOnce();
+            var chk = RigCheck.Core.Checks.SystemCheck.Run(hub.Latest);
+            foreach (var f in chk.Findings()) Console.WriteLine($"  [{f.Severity,-8}] {f.Category}: {f.Title}{(f.Detail != null ? " – " + f.Detail : "")}");
+            return 0;
+        }
         double stepSec = double.TryParse(Arg("--step-seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ss) ? ss : 6;
 
         // Optional: report to a RigCheck Hub (end-to-end test of the remote monitoring).
@@ -90,6 +98,13 @@ public static class Program
                 ("RAM 20%", () => new RamStressTest { PercentOfFree = 20 }),
                 ("Disk 1GB", () => new DiskStressTest { Drive = Path.GetTempPath(), SizeGb = 1 }),
             };
+            // GPU tests on the first adapter (on CI: software renderer via RIGCHECK_ALLOW_WARP=1).
+            if (SystemInfo.Gpus.FirstOrDefault() is { } g0)
+            {
+                tests.Add(("GPU compute", () => new GpuStressTest { AdapterIndex = g0.Index, AdapterName = g0.Name, Mode = GpuTestMode.Compute }));
+                tests.Add(("GPU vram", () => new GpuStressTest { AdapterIndex = g0.Index, AdapterName = g0.Name, Mode = GpuTestMode.Vram }));
+                tests.Add(("GPU 3d", () => new Gpu3dTest { AdapterIndex = g0.Index, AdapterName = g0.Name }));
+            }
             foreach (var (name, make) in tests)
                 if (only == null || name.Contains(only, StringComparison.OrdinalIgnoreCase)) runs.Add(() => Single(name, make()));
         }
@@ -99,6 +114,7 @@ public static class Program
         {
             var run = make();
             current = run;
+            if (hubClient != null) run.CompareBenchmark = smp => hubClient.CompareBenchmark(smp);
             var task = run.RunAsync(hub);
             while (!task.IsCompleted)
             {
@@ -109,7 +125,8 @@ public static class Program
             }
             task.Wait();
             foreach (var l in run.DrainLog()) Console.WriteLine("   " + l);
-            Console.WriteLine($"==> {run.Title}: {run.Result} {run.ResultText}\n");
+            Console.WriteLine($"==> {run.Title}: {run.Result} {run.ResultText}");
+            Console.WriteLine($"    Ampel: {run.Verdict} – {run.VerdictText}\n");
             if (args.Contains("--report"))
             {
                 var r = Report.Save(run, hub, "Max Mustermann - Auftrag 4711", "Testlauf", "PC-Service Muster", Path.Combine(Path.GetTempPath(), "rigcheck-reports"), keepHtml: true);
