@@ -1,0 +1,36 @@
+name: RigCheck (Windows-Build)
+
+on:
+  push:
+    paths:
+      - 'RigCheck/**'
+      - '.github/workflows/rigcheck.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      AVALONIA_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish (single exe, self-contained)
+        run: dotnet publish RigCheck/RigCheck.csproj -c Release -r win-x64 -o publish
+
+      - name: Engine self test (CPU / RAM / Benchmark)
+        shell: pwsh
+        run: |
+          dotnet build RigCheck/RigCheck.csproj -c Release -o selftest
+          & dotnet selftest/RigCheck.dll --selftest --only "CPU auto"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RigCheck-win-x64
+          path: publish/RigCheck.exe
+          if-no-files-found: error
