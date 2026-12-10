@@ -69,6 +69,8 @@ public sealed unsafe class CpuStressTest : StressTest
 
     public override IEnumerable<string> ReportLines()
     {
+        if (RunSeconds > 1)
+            yield return $"Ø Rechenleistung: {_ops.Total / RunSeconds / 1e9:0.0} {(_kernel == CpuKernel.Integer ? "GIOPS" : "GFLOPS")} ({CpuKernels.DisplayName(_kernel)})";
         if (_errorsPerCore.IsEmpty) yield break;
         yield return "Fehler pro Kern:";
         foreach (var kv in _errorsPerCore.OrderBy(k => k.Key))
@@ -122,12 +124,14 @@ public sealed unsafe class CpuStressTest : StressTest
         // ---- controller for variable load / core cycling ----
         var controller = Task.Factory.StartNew(() => Controller(ct), TaskCreationOptions.LongRunning);
 
+        MarkLoadStarted();
         int workers = Pattern == CpuLoadPattern.CoreCycling
             ? (CycleUseSmt ? Topology.Cores.Max(c => c.LogicalProcessors.Length) : 1)
             : Math.Clamp(Threads, 1, Topology.LogicalCount * 4);
 
         RunThreads(workers, idx => Worker(idx, array, ct)).GetAwaiter().GetResult();
         controller.GetAwaiter().GetResult();
+        MarkLoadStopped();
     }
 
     private static Vector256<double>* AllocBuf(int len) => (Vector256<double>*)NativeMemory.AlignedAlloc((nuint)(len * 32), 64);

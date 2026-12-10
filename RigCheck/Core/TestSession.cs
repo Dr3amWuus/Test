@@ -18,6 +18,12 @@ public sealed class TestSession : ITestHost
     public bool StopOnError { get; init; } = true;
     public double CpuTempLimit { get; init; } = 95;
     public double GpuTempLimit { get; init; } = 90;
+    /// <summary>Reset sensor min/max at start (false inside a complete check, which resets once).</summary>
+    public bool ResetSensorStats { get; init; } = true;
+    /// <summary>Receives every log line (used by <see cref="TestRun"/>).</summary>
+    public Action<string>? LogSink { get; set; }
+    /// <summary>Live status of every test, captured right when the session ended.</summary>
+    public Dictionary<StressTest, string> FinalStatus { get; } = new();
 
     public DateTime StartTime { get; private set; }
     public DateTime? EndTime { get; private set; }
@@ -59,6 +65,7 @@ public sealed class TestSession : ITestHost
         string line = $"{DateTime.Now:HH:mm:ss}  {message}";
         lock (_log) _log.Add(line);
         _pendingLog.Enqueue(line);
+        LogSink?.Invoke(line);
     }
 
     public void Error(string source, string message)
@@ -96,7 +103,7 @@ public sealed class TestSession : ITestHost
             if (s.GpuTemp is double gt && gt >= GpuTempLimit)
                 Stop($"GPU-Temperatur {gt:0} °C hat das Limit von {GpuTempLimit:0} °C erreicht – Test zum Schutz gestoppt.", SessionResult.Failed);
         }
-        if (hub != null) { hub.ResetStats(); hub.Sampled += OnSample; }
+        if (hub != null) { if (ResetSensorStats) hub.ResetStats(); hub.Sampled += OnSample; }
 
         var token = _cts.Token;
         var testTasks = Tests.Select(t => Task.Run(() => t.RunAsync(token))).ToArray();
@@ -119,6 +126,7 @@ public sealed class TestSession : ITestHost
         {
             if (hub != null) hub.Sampled -= OnSample;
             EndTime = DateTime.Now;
+            foreach (var t in Tests) FinalStatus[t] = t.LiveStatus;
         }
 
         if (crash != null && _forcedResult is not SessionResult.Failed)

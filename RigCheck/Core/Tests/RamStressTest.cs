@@ -29,6 +29,7 @@ public sealed unsafe class RamStressTest : StressTest
     public override IEnumerable<string> ReportLines()
     {
         yield return $"Getesteter Speicher: {SystemInfo.FormatBytes(_testedBytes)}";
+        if (RunSeconds > 1) yield return $"Ø Speicherdurchsatz: {_bytes.Total / RunSeconds / 1e9:0.0} GB/s";
         yield return $"Abgeschlossene Durchläufe (alle Muster): {Interlocked.Read(ref _passes) / Math.Max(1, Threads)}";
         var bits = Enumerable.Range(0, 64).Where(b => _bitErrors[b] > 0).ToList();
         if (bits.Count > 0)
@@ -68,7 +69,9 @@ public sealed unsafe class RamStressTest : StressTest
             if (allocated == 0) throw new OutOfMemoryException("Konnte keinen Speicher reservieren.");
             Log($"Gestartet: {SystemInfo.FormatBytes(allocated)} reserviert ({Settings})");
 
+            MarkLoadStarted();
             RunThreads(threads, t => Worker(t, blocks[t], ct)).GetAwaiter().GetResult();
+            MarkLoadStopped();
         }
         finally
         {

@@ -29,6 +29,20 @@ jobs:
           & dotnet selftest/RigCheck.dll --selftest --only "CPU auto"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      - name: Complete check self test (shortened) + PDF report via Edge
+        shell: pwsh
+        run: |
+          & dotnet selftest/RigCheck.dll --selftest --complete --report
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory -Force -Path sample-report | Out-Null
+          Copy-Item "$env:TEMP/rigcheck-reports/*" sample-report/
+          if (-not (Get-ChildItem sample-report/*.pdf)) { Write-Error "No PDF created"; exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Beispielbericht
+          path: sample-report/
+
       - uses: actions/upload-artifact@v4
         with:
           name: RigCheck-win-x64

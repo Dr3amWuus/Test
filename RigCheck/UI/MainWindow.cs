@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using RigCheck.Core;
 using RigCheck.Core.Hardware;
@@ -20,14 +21,15 @@ internal static class Palette
     public static IBrush B(string hex) => new SolidColorBrush(Color.Parse(hex));
 }
 
-public enum Page { System, Cpu, Ram, Gpu, Combined, Disk, Benchmark, Sensors, Log }
+public enum Page { Complete, System, Cpu, Ram, Gpu, Combined, Disk, Benchmark, Sensors, Log }
 
 public sealed class MainWindow : Window
 {
     private readonly SensorHub _hub;
-    private TestSession? _session;
+    private TestRun? _run;
+    private readonly AppSettings _cfg = AppSettings.Load();
     private Page _page;
-    private Page _testPage = Page.Cpu;
+    private Page _testPage = Page.Complete;
     private readonly DispatcherTimer _timer;
     private int _tick;
 
@@ -48,7 +50,10 @@ public sealed class MainWindow : Window
     private ComboBox _duration = null!;
     private CheckBox _stopOnError = null!, _autoReport = null!;
     private NumericUpDown _cpuLimit = null!, _gpuLimit = null!;
-    private TextBlock _testName = null!, _state = null!, _time = null!, _errors = null!, _live = null!, _reportInfo = null!;
+    private TextBlock _testName = null!, _state = null!, _step = null!, _time = null!, _errors = null!, _live = null!, _reportInfo = null!, _folderText = null!;
+    private TextBox _technician = null!;
+    private CheckBox _keepHtml = null!;
+    private Control _durationField = null!;
     private ProgressBar _progress = null!;
     private TextBox _customer = null!, _notes = null!;
     private readonly Dictionary<string, TextBlock> _summary = new();
@@ -61,7 +66,12 @@ public sealed class MainWindow : Window
     private NumericUpDown _ramPercent = null!, _ramThreads = null!;
     private ComboBox _gpuAdapter = null!, _gpuMode = null!;
     private NumericUpDown _gpuLoad = null!, _gpuVram = null!;
-    private ComboBox _combCpuKernel = null!, _combGpu = null!;
+    private ComboBox _combCpuKernel = null!, _combGpu = null!, _combMode = null!, _benchMode = null!;
+    private ComboBox _checkPreset = null!, _checkGpu = null!;
+    private CheckBox _checkContinue = null!;
+    private TextBlock _checkTotal = null!;
+    private bool _checkPresetUpdating;
+    private readonly List<(CheckStepInfo info, CheckBox on, NumericUpDown? min, TextBlock status)> _checkRows = new();
     private NumericUpDown _combGpuLoad = null!;
     private ComboBox _diskDrive = null!;
     private NumericUpDown _diskSize = null!;
@@ -109,7 +119,7 @@ public sealed class MainWindow : Window
         root.Children.Add(panel);
 
         Content = root;
-        SelectPage(Page.Cpu);
+        SelectPage(Page.Complete);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _timer.Tick += (_, _) => Tick();
@@ -118,7 +128,9 @@ public sealed class MainWindow : Window
 
         Closing += (_, e) =>
         {
-            if (_session?.IsRunning == true) _session.Stop("Programm wird beendet.");
+            if (_run?.IsRunning == true) _run.Stop();
+            _cfg.Technician = _technician.Text ?? "";
+            _cfg.Save();
             _timer.Stop();
         };
         Closed += (_, _) => _hub.Dispose();
@@ -215,15 +227,16 @@ public sealed class MainWindow : Window
             stack.Children.Add(b);
         }
 
-        Group("ÜBERSICHT");
+        Group("ALLES IN EINEM");
+        Nav(Page.Complete, "Komplettcheck", "Alle Tests + PDF-Bericht");
         Nav(Page.System, "System", "Hardware & Live-Werte");
         Group("STRESSTESTS");
         Nav(Page.Cpu, "CPU", "Rechenfehler, Hitze, Kerne");
         Nav(Page.Ram, "Arbeitsspeicher", "RAM / XMP / EXPO");
         Nav(Page.Gpu, "Grafikkarte", "GPU-Kern & VRAM");
-        Nav(Page.Combined, "Kombi / Netzteil", "CPU + GPU gleichzeitig");
+        Nav(Page.Combined, "Kombi-Tests", "CPU+GPU · CPU+RAM · alles");
         Nav(Page.Disk, "Datenträger", "SSD / HDD prüfen");
-        Nav(Page.Benchmark, "Benchmark", "CPU-Leistung messen");
+        Nav(Page.Benchmark, "Benchmark", "CPU- / GPU-Leistung messen");
         Group("AUSWERTUNG");
         Nav(Page.Sensors, "Sensoren", "Alle Werte, Min / Max");
         Nav(Page.Log, "Protokoll", "Vollständiges Log");
@@ -244,10 +257,10 @@ public sealed class MainWindow : Window
 
     private Control BuildShell()
     {
-        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,170"), RowSpacing = 14 };
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,130"), RowSpacing = 14 };
         grid.Children.Add(Card(_settingsHost, new Thickness(20, 16)));
 
-        var charts = new UniformGrid { Columns = 3, Rows = 2, MinHeight = 300 };
+        var charts = new UniformGrid { Columns = 3, Rows = 2, MinHeight = 260 };
         LineChart Chart(string title, string unit, string fmt, double minRange, params ChartSeries[] s)
         {
             var c = new LineChart { Title = title, Unit = unit, Format = fmt, MinRange = minRange, Margin = new Thickness(0, 0, 10, 10) };
@@ -386,9 +399,12 @@ public sealed class MainWindow : Window
         _combCpuKernel = Combo(Kernels.Select(CpuKernels.DisplayName));
         _combGpu = Combo(gpuNames);
         _combGpuLoad = Number(10, 100, 100, 5);
-        _settings[Page.Combined] = SettingsCard("Kombi-Test (Netzteil)",
-            "Belastet CPU und Grafikkarte gleichzeitig mit voller Last – die maximale Leistungsaufnahme des Systems. Prüft Netzteil, Kühlung und Gehäusebelüftung. " +
-            "Schaltet sich der PC hier ab oder startet neu, ist meist das Netzteil zu schwach oder defekt.",
+        _combMode = Combo(new[] { "CPU + GPU – Netzteil & Kühlung", "CPU + Arbeitsspeicher – Speichercontroller", "CPU + GPU + RAM – alles gleichzeitig" });
+        _combMode.SelectionChanged += (_, _) => UpdateControls();
+        _settings[Page.Combined] = SettingsCard("Kombi-Tests",
+            "CPU + GPU: maximale Leistungsaufnahme des Systems – prüft Netzteil, Kühlung und Gehäusebelüftung. Schaltet sich der PC hier ab oder startet neu, ist meist das Netzteil zu schwach oder defekt. " +
+            "CPU + RAM: prüft den Speichercontroller der CPU unter Hitze (typisch für instabiles XMP/EXPO). Alles gleichzeitig: die härteste Variante.",
+            Field("Kombination", _combMode, null, 330),
             Field("CPU-Last", _combCpuKernel, null, 330),
             Field("Grafikkarte", _combGpu, null, 330),
             Field("GPU-Last (%)", _combGpuLoad, null, 120));
@@ -409,12 +425,160 @@ public sealed class MainWindow : Window
             Field("Größe der Testdatei (GB)", _diskSize, "Größer als der SSD-Cache = realistischere Werte", 180));
 
         // ---- Benchmark ----
-        _benchResult = Label("Noch kein Ergebnis – oben rechts auf Start klicken (Dauer ca. 40 Sekunden).", 13, Palette.Text);
-        _settings[Page.Benchmark] = SettingsCard("CPU-Benchmark",
-            "Misst die Rechenleistung mit einem und mit allen Threads (Gleitkomma mit AVX/FMA und Integer) und berechnet daraus eine Punktzahl. " +
-            "Gut, um gleiche Systeme zu vergleichen oder um zu prüfen, ob eine CPU ihre volle Leistung bringt (z. B. Drosselung durch Hitze oder falsche BIOS-Limits).",
+        _benchResult = Label("Noch kein Ergebnis – oben rechts auf Start klicken (CPU ca. 40 s, GPU ca. 45 s).", 13, Palette.Text);
+        _benchMode = Combo(new[] { "CPU-Benchmark (Single- & Multi-Core)", "GPU-Benchmark (Rechenleistung)" });
+        _benchMode.SelectionChanged += (_, _) => UpdateControls();
+        _settings[Page.Benchmark] = SettingsCard("Benchmark",
+            "CPU: misst die Rechenleistung mit einem und mit allen Threads (Gleitkomma mit AVX/FMA und Integer) und berechnet eine Punktzahl. GPU: misst die Rechenleistung der Grafikkarte (GFLOPS). " +
+            "Gut, um gleiche Systeme zu vergleichen oder zu prüfen, ob die Hardware ihre volle Leistung bringt (z. B. Drosselung durch Hitze oder falsche BIOS-Limits). Bei mehreren Grafikkarten gilt die Auswahl auf der Seite „Grafikkarte“.",
+            Field("Benchmark", _benchMode, null, 330),
             new Border { Child = _benchResult, Margin = new Thickness(0, 0, 0, 4), MinWidth = 600 });
+        _settings[Page.Complete] = BuildCompletePage();
     }
+
+    // =====================================================================  complete check page
+
+    private Control BuildCompletePage()
+    {
+        var cfg = CompleteCheck.Normalize(_cfg.CompleteCheck);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,36,*"), Margin = new Thickness(0, 0, 0, 0) };
+        int n = CompleteCheck.Steps.Length, half = (n + 1) / 2;
+        for (int i = 0; i < half; i++) grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+
+        for (int i = 0; i < n; i++)
+        {
+            var info = CompleteCheck.Steps[i];
+            var c = cfg.First(x => x.Key == info.Key);
+            var on = new CheckBox { IsChecked = c.Enabled, VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, Padding = new Thickness(4, 0, 0, 0) };
+            var text = new TextBlock
+            {
+                Text = $"{i + 1}. {info.Name}", FontSize = 13, Foreground = Palette.Text, FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 0), TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            ToolTip.SetTip(text, info.Description);
+            ToolTip.SetTip(on, info.Description);
+            NumericUpDown? min = null;
+            Control right;
+            if (info.Timed)
+            {
+                min = Number(1, 600, Math.Max(1, c.Minutes), 5);
+                min.ShowButtonSpinner = false;
+                min.Width = 58;
+                min.MinHeight = 28;
+                min.Padding = new Thickness(6, 2);
+                min.HorizontalContentAlignment = HorizontalAlignment.Right;
+                min.ValueChanged += (_, _) => CheckConfigChanged(true);
+                right = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center,
+                    Children = { min, new TextBlock { Text = "min", Foreground = Palette.Muted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Width = 26 } },
+                };
+            }
+            else right = new TextBlock { Text = "automatisch", Foreground = Palette.Muted, FontSize = 11.5, Width = 89, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var status = new TextBlock { Width = 92, TextAlignment = TextAlignment.Right, FontSize = 11.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = Palette.Muted };
+            on.IsCheckedChanged += (_, _) => CheckConfigChanged(false);
+
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(0, 2), MinHeight = 32 };
+            row.Children.Add(on);
+            Grid.SetColumn(text, 1); row.Children.Add(text);
+            Grid.SetColumn(right, 2); row.Children.Add(right);
+            Grid.SetColumn(status, 3); row.Children.Add(status);
+            Grid.SetRow(row, i % half);
+            Grid.SetColumn(row, i < half ? 0 : 2);
+            grid.Children.Add(row);
+            _checkRows.Add((info, on, min, status));
+        }
+
+        _checkPreset = Combo(new[] { "Schnell", "Standard", "Gründlich", "Benutzerdefiniert" }, 3);
+        _checkPreset.SelectionChanged += (_, _) =>
+        {
+            if (_checkPresetUpdating || _checkPreset.SelectedIndex is < 0 or > 2) return;
+            var preset = (CompleteCheck.Preset)_checkPreset.SelectedIndex;
+            _checkPresetUpdating = true;
+            foreach (var (info, on, min, _) in _checkRows)
+            {
+                on.IsChecked = true;
+                if (min != null) min.Value = preset switch { CompleteCheck.Preset.Quick => info.Quick, CompleteCheck.Preset.Thorough => info.Thorough, _ => info.Standard };
+            }
+            _checkPresetUpdating = false;
+            CheckConfigChanged(false);
+        };
+        _checkTotal = Label("", 12.5, Palette.Text, FontWeight.SemiBold);
+        _checkContinue = new CheckBox { Content = "Nach einem Fehler mit dem nächsten Test weitermachen (empfohlen – der Bericht zeigt dann alles)", IsChecked = true, FontSize = 12.5 };
+        var gpuNames = SystemInfo.Gpus.Select(g => g.Name).ToList();
+        if (gpuNames.Count == 0) gpuNames.Add("Keine Grafikkarte gefunden – GPU-Tests werden übersprungen");
+        _checkGpu = Combo(gpuNames);
+
+        var top = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        top.Children.Add(Field("Umfang", _checkPreset, "Schnell ≈ 1 Std. · Standard ≈ 3 Std. · Gründlich ≈ 6 Std.", 190));
+        if (SystemInfo.Gpus.Count > 1) top.Children.Add(Field("Grafikkarte", _checkGpu, null, 330));
+        top.Children.Add(new StackPanel { Margin = new Thickness(0, 0, 0, 12), VerticalAlignment = VerticalAlignment.Bottom, Children = { _checkTotal } });
+
+        var panel = new StackPanel
+        {
+            Children =
+            {
+                Label("Komplettcheck", 20, Palette.Text, FontWeight.SemiBold),
+                new TextBlock
+                {
+                    Text = "Alle Tests nacheinander mit einem Klick, danach automatisch ein Gesamtbericht als PDF (Temperaturen, Leistung, Benchmarks, Fehler). " +
+                           "Maus über einen Test halten für Details." + (SystemInfo.Gpus.Count == 0 ? " Keine Grafikkarte gefunden – GPU-Tests werden übersprungen." : ""),
+                    FontSize = 12.5, Foreground = Palette.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left,
+                },
+                top, grid,
+                new Border { Margin = new Thickness(0, 4, 0, 0), Child = _checkContinue },
+            },
+        };
+        // select the matching preset label
+        _checkPresetUpdating = true;
+        for (int p = 0; p < 3; p++)
+        {
+            var def = CompleteCheck.DefaultConfig((CompleteCheck.Preset)p);
+            if (def.All(d => cfg.First(c => c.Key == d.Key) is var c && c.Enabled && c.Minutes == d.Minutes)) { _checkPreset.SelectedIndex = p; break; }
+        }
+        _checkPresetUpdating = false;
+        UpdateCheckTotal();
+        return panel;
+    }
+
+    private void CheckConfigChanged(bool fromMinutes)
+    {
+        if (_checkPresetUpdating) return;
+        _checkPresetUpdating = true;
+        var cfg = CurrentCheckConfig();
+        _checkPreset.SelectedIndex = 3;
+        for (int p = 0; p < 3; p++)
+        {
+            var def = CompleteCheck.DefaultConfig((CompleteCheck.Preset)p);
+            if (def.All(d => cfg.First(c => c.Key == d.Key) is var c && c.Enabled && c.Minutes == d.Minutes)) { _checkPreset.SelectedIndex = p; break; }
+        }
+        _checkPresetUpdating = false;
+        UpdateCheckTotal();
+        _cfg.CompleteCheck = cfg;
+        _cfg.Save();
+    }
+
+    private List<CheckStepConfig> CurrentCheckConfig() => _checkRows.Select(r => new CheckStepConfig
+    {
+        Key = r.info.Key,
+        Enabled = r.on.IsChecked == true,
+        Minutes = r.min != null ? Int(r.min) : 0,
+    }).ToList();
+
+    private void UpdateCheckTotal()
+    {
+        var cfg = CurrentCheckConfig();
+        var total = TimeSpan.Zero;
+        int count = 0;
+        foreach (var c in cfg.Where(c => c.Enabled))
+        {
+            total += CompleteCheck.Estimate(CompleteCheck.Steps.First(s => s.Key == c.Key), c) + TimeSpan.FromSeconds(20);
+            count++;
+        }
+        _checkTotal.Text = count == 0 ? "Kein Test ausgewählt" : $"{count} Tests · Gesamtdauer ca. {FormatDuration(total)}";
+    }
+
+    private static string FormatDuration(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours} Std. {t.Minutes} Min." : $"{Math.Ceiling(t.TotalMinutes)} Min.";
 
     // =====================================================================  control panel (right)
 
@@ -423,7 +587,7 @@ public sealed class MainWindow : Window
         var s = new StackPanel { Spacing = 12, Margin = new Thickness(9, 18, 18, 18) };
 
         // ---- start / stop ----
-        _testName = Label("CPU-Stresstest", 16, Palette.Text, FontWeight.SemiBold);
+        _testName = Label("Komplettcheck", 16, Palette.Text, FontWeight.SemiBold);
         _startBtn = new Button
         {
             Content = "START", FontSize = 20, FontWeight = FontWeight.Bold, Height = 58, HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -432,23 +596,27 @@ public sealed class MainWindow : Window
         };
         _startBtn.Click += (_, _) => StartOrStop();
         _duration = Combo(Durations.Select(d => d.label), 2);
-        _stopOnError = new CheckBox { Content = "Bei Fehler sofort stoppen", IsChecked = true };
-        _cpuLimit = Number(60, 110, 95);
-        _gpuLimit = Number(60, 110, 90);
+        _stopOnError = new CheckBox { Content = "Bei Fehler sofort stoppen", IsChecked = _cfg.StopOnError };
+        _stopOnError.IsCheckedChanged += (_, _) => { _cfg.StopOnError = _stopOnError.IsChecked == true; _cfg.Save(); };
+        _cpuLimit = Number(60, 110, _cfg.CpuTempLimit);
+        _gpuLimit = Number(60, 110, _cfg.GpuTempLimit);
+        _cpuLimit.ValueChanged += (_, _) => { _cfg.CpuTempLimit = Int(_cpuLimit); _cfg.Save(); };
+        _gpuLimit.ValueChanged += (_, _) => { _cfg.GpuTempLimit = Int(_gpuLimit); _cfg.Save(); };
         var limits = new Grid { ColumnDefinitions = new ColumnDefinitions("*,12,*") };
         var cl = Field("CPU-Limit °C", _cpuLimit, "Test stoppt bei dieser CPU-Temperatur", double.NaN);
         var gl = Field("GPU-Limit °C", _gpuLimit, "Test stoppt bei dieser GPU-Temperatur", double.NaN);
         ((StackPanel)cl).Margin = new Thickness(0); ((StackPanel)gl).Margin = new Thickness(0);
         Grid.SetColumn(gl, 2);
         limits.Children.Add(cl); limits.Children.Add(gl);
-        var dur = Field("Dauer", _duration, null, double.NaN);
-        ((StackPanel)dur).Margin = new Thickness(0);
-        _controlInputs = new StackPanel { Spacing = 10, Children = { dur, limits, _stopOnError } };
+        _durationField = Field("Dauer", _duration, null, double.NaN);
+        ((StackPanel)_durationField).Margin = new Thickness(0);
+        _controlInputs = new StackPanel { Spacing = 10, Children = { _durationField, limits, _stopOnError } };
 
         s.Children.Add(Card(new StackPanel { Spacing = 12, Children = { _testName, _startBtn, _controlInputs } }));
 
         // ---- status ----
         _state = Label("Bereit", 15, Palette.Text, FontWeight.SemiBold);
+        _step = Label("", 12.5, Palette.Text);
         _time = Label("–", 12.5);
         _progress = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0, Height = 6, Foreground = Palette.Accent, Background = Palette.Input };
         _errors = new TextBlock { Text = "0", FontSize = 34, FontWeight = FontWeight.Bold, Foreground = Palette.Green };
@@ -458,7 +626,7 @@ public sealed class MainWindow : Window
             Spacing = 6,
             Children =
             {
-                Label("STATUS", 10.5, Palette.Muted, FontWeight.SemiBold), _state, _time, _progress,
+                Label("STATUS", 10.5, Palette.Muted, FontWeight.SemiBold), _state, _step, _time, _progress,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 6, 0, 0), Children = { _errors, new TextBlock { Text = "Fehler", VerticalAlignment = VerticalAlignment.Center, Foreground = Palette.Muted, FontSize = 13 } } },
                 _live,
             },
@@ -483,16 +651,50 @@ public sealed class MainWindow : Window
 
         // ---- report ----
         _customer = new TextBox { Watermark = "Kunde / Auftragsnummer", Background = Palette.Input };
-        _notes = new TextBox { Watermark = "Notizen (optional)", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 64, Background = Palette.Input };
-        _autoReport = new CheckBox { Content = "Bericht nach Testende speichern", IsChecked = true };
-        var reportBtn = new Button { Content = "Bericht erstellen & öffnen", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-        reportBtn.Click += (_, _) => CreateReport(open: true);
-        var folderBtn = new Button { Content = "Berichtsordner öffnen", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-        folderBtn.Click += (_, _) => { Directory.CreateDirectory(Report.DefaultFolder); Open(Report.DefaultFolder); };
+        _notes = new TextBox { Watermark = "Notizen (optional)", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 60, Background = Palette.Input };
+        _technician = new TextBox { Watermark = "Geprüft von (Firma / Techniker)", Background = Palette.Input, Text = _cfg.Technician };
+        _technician.LostFocus += (_, _) => { _cfg.Technician = _technician.Text ?? ""; _cfg.Save(); };
+        _autoReport = new CheckBox { Content = "PDF-Bericht nach Testende speichern", IsChecked = _cfg.AutoReport };
+        _autoReport.IsCheckedChanged += (_, _) => { _cfg.AutoReport = _autoReport.IsChecked == true; _cfg.Save(); };
+        _keepHtml = new CheckBox { Content = "Zusätzlich als HTML speichern", IsChecked = _cfg.KeepHtml };
+        _keepHtml.IsCheckedChanged += (_, _) => { _cfg.KeepHtml = _keepHtml.IsChecked == true; _cfg.Save(); };
+        var reportBtn = new Button { Content = "PDF-Bericht erstellen & öffnen", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        reportBtn.Click += async (_, _) => await CreateReportAsync(open: true);
+        _folderText = Label(_cfg.ReportFolder, 11, Palette.Text);
+        var changeFolder = new Button { Content = "Ändern …", Padding = new Thickness(10, 3) };
+        changeFolder.Click += async (_, _) => await ChooseFolderAsync();
+        var openFolder = new Button { Content = "Öffnen", Padding = new Thickness(10, 3) };
+        openFolder.Click += (_, _) => { try { Directory.CreateDirectory(_cfg.ReportFolder); } catch { } Open(_cfg.ReportFolder); };
         _reportInfo = Label("", 11.5);
-        s.Children.Add(Card(new StackPanel { Spacing = 8, Children = { Label("KUNDENBERICHT", 10.5, Palette.Muted, FontWeight.SemiBold), _customer, _notes, _autoReport, reportBtn, folderBtn, _reportInfo } }));
+        s.Children.Add(Card(new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                Label("KUNDENBERICHT (PDF)", 10.5, Palette.Muted, FontWeight.SemiBold), _customer, _notes, _technician,
+                Label("Speicherort (z. B. Paperless-Eingangsordner):", 11),
+                _folderText,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { changeFolder, openFolder } },
+                _autoReport, _keepHtml, reportBtn, _reportInfo,
+            },
+        }));
 
         return new Border { Background = Palette.Bg, Child = new ScrollViewer { Content = s } };
+    }
+
+    private async Task ChooseFolderAsync()
+    {
+        try
+        {
+            var res = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Speicherort für Berichte wählen", AllowMultiple = false });
+            if (res.Count > 0 && res[0].TryGetLocalPath() is string path)
+            {
+                _cfg.ReportFolder = path;
+                _cfg.Save();
+                _folderText.Text = path;
+            }
+        }
+        catch (Exception ex) { _reportInfo.Text = "Ordner konnte nicht gewählt werden: " + ex.Message; }
     }
 
     // =====================================================================  navigation
@@ -512,19 +714,20 @@ public sealed class MainWindow : Window
         {
             _settingsHost.Content = _settings[p];
             _content.Content = _shell;
-            if (p != Page.System && _session?.IsRunning != true) _testPage = p;
+            if (p != Page.System && _run?.IsRunning != true) _testPage = p;
         }
         UpdateControls();
     }
 
-    private static string TestTitle(Page p) => p switch
+    private string TestTitle(Page p) => p switch
     {
+        Page.Complete => "Komplettcheck",
         Page.Cpu => "CPU-Stresstest",
         Page.Ram => "Arbeitsspeicher-Test",
         Page.Gpu => "Grafikkarten-Test",
-        Page.Combined => "Kombi-Test (CPU + GPU)",
+        Page.Combined => _combMode.SelectedIndex switch { 1 => "Kombi-Test (CPU + RAM)", 2 => "Kombi-Test (CPU + GPU + RAM)", _ => "Kombi-Test (CPU + GPU)" },
         Page.Disk => "Datenträger-Test",
-        Page.Benchmark => "CPU-Benchmark",
+        Page.Benchmark => _benchMode.SelectedIndex == 1 ? "GPU-Benchmark" : "CPU-Benchmark",
         _ => "Test",
     };
 
@@ -541,12 +744,13 @@ public sealed class MainWindow : Window
         PinThreads = _cpuPin.IsChecked == true,
     };
 
-    private GpuStressTest? GpuFromUi(ComboBox adapter, GpuTestMode mode, int load, int vram)
-    {
-        if (SystemInfo.Gpus.Count == 0) return null;
-        var g = SystemInfo.Gpus[Math.Clamp(adapter.SelectedIndex, 0, SystemInfo.Gpus.Count - 1)];
-        return new GpuStressTest { AdapterIndex = g.Index, AdapterName = g.Name, Mode = mode, LoadPercent = load, VramPercent = vram };
-    }
+    private static GpuAdapterInfo? SelectedGpu(ComboBox adapter) =>
+        SystemInfo.Gpus.Count == 0 ? null : SystemInfo.Gpus[Math.Clamp(adapter.SelectedIndex, 0, SystemInfo.Gpus.Count - 1)];
+
+    private static GpuStressTest? GpuFromUi(ComboBox adapter, GpuTestMode mode, int load, int vram, int stopAfter = 0) =>
+        SelectedGpu(adapter) is { } g
+            ? new GpuStressTest { AdapterIndex = g.Index, AdapterName = g.Name, Mode = mode, LoadPercent = load, VramPercent = vram, StopAfterSeconds = stopAfter }
+            : null;
 
     private StressTest[]? BuildTests(Page p)
     {
@@ -561,74 +765,120 @@ public sealed class MainWindow : Window
                 }
             case Page.Combined:
                 {
-                    var cpu = new CpuStressTest { Kernel = Kernels[Math.Max(0, _combCpuKernel.SelectedIndex)] };
-                    var g = GpuFromUi(_combGpu, GpuTestMode.Compute, Int(_combGpuLoad), 80);
-                    return g == null ? new StressTest[] { cpu } : new StressTest[] { cpu, g };
+                    var kernel = Kernels[Math.Max(0, _combCpuKernel.SelectedIndex)];
+                    int mode = _combMode.SelectedIndex;
+                    var list = new List<StressTest>();
+                    if (mode == 1) list.Add(new CpuStressTest { Kernel = kernel, Dataset = CpuDataset.Large });
+                    else list.Add(new CpuStressTest { Kernel = kernel });
+                    if (mode is 0 or 2)
+                    {
+                        var g = GpuFromUi(_combGpu, GpuTestMode.Compute, Int(_combGpuLoad), 80);
+                        if (g == null) return null;
+                        list.Add(g);
+                    }
+                    if (mode is 1 or 2) list.Add(new RamStressTest { PercentOfFree = 60, Threads = Math.Max(1, Topology.LogicalCount / 2) });
+                    return list.ToArray();
                 }
             case Page.Disk:
                 if (_drives.Length == 0) return null;
                 return new StressTest[] { new DiskStressTest { Drive = _drives[Math.Max(0, _diskDrive.SelectedIndex)], SizeGb = Int(_diskSize) } };
-            case Page.Benchmark: return new StressTest[] { new CpuBenchmark() };
+            case Page.Benchmark:
+                if (_benchMode.SelectedIndex == 1)
+                    return GpuFromUi(_gpuAdapter, GpuTestMode.Compute, 100, 80, stopAfter: 30) is { } gb ? new StressTest[] { gb } : null;
+                return new StressTest[] { new CpuBenchmark() };
             default: return null;
         }
     }
 
     public void StartOrStop()
     {
-        if (_session?.IsRunning == true)
+        if (_run?.IsRunning == true)
         {
-            _session.Stop("Test manuell gestoppt.");
+            _run.Stop();
             _state.Text = "Wird gestoppt …";
             return;
         }
-        var tests = BuildTests(_testPage);
-        if (tests == null)
+
+        TestRun run;
+        if (_testPage == Page.Complete)
         {
-            _state.Text = "Dieser Test ist auf diesem System nicht verfügbar.";
-            return;
+            string drive = OperatingSystem.IsWindows() ? (Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\") : Path.GetTempPath();
+            var steps = CompleteCheck.Build(CurrentCheckConfig(), SelectedGpu(_checkGpu), drive);
+            if (steps.Count == 0) { _state.Text = "Bitte mindestens einen Test auswählen."; return; }
+            run = new TestRun("Komplettcheck", true, steps)
+            {
+                StopOnError = _stopOnError.IsChecked == true,
+                ContinueAfterError = _checkContinue.IsChecked == true,
+                CpuTempLimit = Int(_cpuLimit),
+                GpuTempLimit = Int(_gpuLimit),
+            };
         }
-        bool bench = _testPage == Page.Benchmark;
-        var session = new TestSession(TestTitle(_testPage), tests)
+        else
         {
-            Duration = bench ? null : Durations[Math.Max(0, _duration.SelectedIndex)].dur,
-            StopOnError = _stopOnError.IsChecked == true,
-            CpuTempLimit = Int(_cpuLimit),
-            GpuTempLimit = Int(_gpuLimit),
-        };
-        _session = session;
+            var tests = BuildTests(_testPage);
+            if (tests == null) { _state.Text = "Dieser Test ist auf diesem System nicht verfügbar."; return; }
+            bool selfEnding = _testPage == Page.Benchmark;
+            string title = TestTitle(_testPage);
+            run = new TestRun(title, false, new[]
+            {
+                new RunStep { Name = title, Factory = () => tests, Duration = selfEnding ? null : Durations[Math.Max(0, _duration.SelectedIndex)].dur },
+            })
+            {
+                StopOnError = _stopOnError.IsChecked == true,
+                CpuTempLimit = Int(_cpuLimit),
+                GpuTempLimit = Int(_gpuLimit),
+            };
+        }
+        _run = run;
         _logSmall.Text = "";
         _reportInfo.Text = "";
-        _ = RunSessionAsync(session);
+        _progress.Value = 0;
+        _ = RunAsync(run);
         UpdateControls();
         Tick(force: true);
     }
 
-    private async Task RunSessionAsync(TestSession s)
+    private async Task RunAsync(TestRun run)
     {
-        try { await Task.Run(() => s.RunAsync(_hub)); }
-        catch (Exception ex) { s.Log("Unerwarteter Fehler: " + ex.Message); }
-        Dispatcher.UIThread.Post(() => Finished(s));
+        try { await Task.Run(() => run.RunAsync(_hub)); }
+        catch (Exception ex) { run.Log("Unerwarteter Fehler: " + ex.Message); }
+        Dispatcher.UIThread.Post(() => _ = FinishedAsync(run));
     }
 
-    private void Finished(TestSession s)
+    private async Task FinishedAsync(TestRun run)
     {
         Tick(force: true);
-        if (s.Tests.OfType<CpuBenchmark>().FirstOrDefault() is { } b && b.Results.Count > 0)
-            _benchResult.Text = string.Join("\n", b.ReportLines());
-        if (_autoReport.IsChecked == true && s.Result != SessionResult.Crashed) CreateReport(open: false);
+        var cpuBench = run.AllTests.OfType<CpuBenchmark>().FirstOrDefault(b => b.Results.Count > 0);
+        var gpuBench = run.AllTests.OfType<GpuStressTest>().FirstOrDefault(g => g.StopAfterSeconds > 0 && g.AverageGflops > 0);
+        var lines = new List<string>();
+        if (cpuBench != null) lines.Add("CPU: " + string.Join(" · ", cpuBench.ReportLines()));
+        if (gpuBench != null) lines.Add($"GPU ({gpuBench.AdapterName}): {string.Join(" · ", gpuBench.ReportLines())}");
+        if (lines.Count > 0) _benchResult.Text = string.Join("\n", lines);
         UpdateControls();
+        bool anyRan = run.Sessions.Any(s => s.Result != SessionResult.Crashed);
+        if (_autoReport.IsChecked == true && anyRan) await CreateReportAsync(open: false);
     }
 
-    private void CreateReport(bool open)
+    private async Task CreateReportAsync(bool open)
     {
-        if (_session == null) { _reportInfo.Text = "Bitte zuerst einen Test durchführen."; return; }
+        var run = _run;
+        if (run == null) { _reportInfo.Text = "Bitte zuerst einen Test durchführen."; return; }
+        if (run.IsRunning) { _reportInfo.Text = "Der Bericht wird nach Testende erstellt."; return; }
+        _reportInfo.Text = "Bericht wird erstellt …";
+        string customer = _customer.Text ?? "", notes = _notes.Text ?? "", tech = _technician.Text ?? "";
+        _cfg.Technician = tech; _cfg.Save();
         try
         {
-            string path = Report.Save(_session, _hub, _customer.Text ?? "", _notes.Text ?? "");
-            _reportInfo.Text = "Gespeichert: " + path;
-            if (open) Open(path);
+            var res = await Task.Run(() => Report.Save(run, _hub, customer, notes, tech, _cfg.ReportFolder, _cfg.KeepHtml));
+            _reportInfo.Text = res.PdfPath != null ? "PDF gespeichert: " + res.PdfPath : $"{res.Problem}\n{res.HtmlPath}";
+            _reportInfo.Foreground = res.PdfPath != null ? Palette.Green : Palette.Orange;
+            if (open) Open(res.PdfPath ?? res.HtmlPath!);
         }
-        catch (Exception ex) { _reportInfo.Text = "Bericht konnte nicht gespeichert werden: " + ex.Message; }
+        catch (Exception ex)
+        {
+            _reportInfo.Text = "Bericht konnte nicht gespeichert werden: " + ex.Message;
+            _reportInfo.Foreground = Palette.Red;
+        }
     }
 
     private static void Open(string path)
@@ -638,13 +888,14 @@ public sealed class MainWindow : Window
 
     private void UpdateControls()
     {
-        bool running = _session?.IsRunning == true;
-        _testName.Text = running ? _session!.Title : TestTitle(_testPage);
-        _startBtn.Content = running ? "STOPP" : "START";
+        bool running = _run?.IsRunning == true;
+        _testName.Text = running ? _run!.Title : TestTitle(_testPage);
+        _startBtn.Content = running ? "STOPP" : _testPage == Page.Complete ? "KOMPLETTCHECK STARTEN" : "START";
+        _startBtn.FontSize = !running && _testPage == Page.Complete ? 16 : 20;
         _startBtn.Background = running ? Palette.RedDark : Palette.GreenDark;
         _controlInputs.IsEnabled = !running;
         foreach (var (p, c) in _settings) c.IsEnabled = !running || p == Page.System;
-        _duration.IsEnabled = !running && _testPage != Page.Benchmark;
+        _durationField.IsVisible = _testPage is not (Page.Benchmark or Page.Complete);
     }
 
     // =====================================================================  periodic UI refresh
@@ -652,48 +903,85 @@ public sealed class MainWindow : Window
     public void Tick(bool force = false)
     {
         _tick++;
-        var s = _session;
+        var run = _run;
 
-        if (s != null)
+        if (run != null)
         {
-            var lines = s.DrainLog();
+            var lines = run.DrainLog();
             if (lines.Count > 0)
             {
                 AppendLog(_logSmall, lines, 400);
                 AppendLog(_logFull, lines, 20000);
             }
 
-            long errors = s.ErrorCount;
+            long errors = run.ErrorCount;
             _errors.Text = errors.ToString();
             _errors.Foreground = errors > 0 ? Palette.Red : Palette.Green;
-            _live.Text = string.Join("\n", s.Tests.Select(t => $"{t.Name}: {t.LiveStatus}"));
-            if (s.IsRunning)
+            var cur = run.Current?.Session;
+            _live.Text = run.IsRunning && cur != null && cur.IsRunning ? string.Join("\n", cur.Tests.Select(t => $"{t.Name}: {t.LiveStatus}")) : "";
+
+            if (run.IsRunning)
             {
-                _state.Text = "Test läuft";
+                _state.Text = run.InPause ? "Abkühlpause" : "Test läuft";
                 _state.Foreground = Palette.Accent;
-                if (s.Duration is TimeSpan d)
+                var step = run.Current;
+                if (run.IsCompleteCheck && step != null)
                 {
-                    _time.Text = $"{TestSession.Format(s.Elapsed)} von {TestSession.Format(d)} · noch {TestSession.Format(d - s.Elapsed > TimeSpan.Zero ? d - s.Elapsed : TimeSpan.Zero)}";
-                    _progress.Value = Math.Clamp(s.Elapsed / d, 0, 1);
+                    string stepTime = step.Session != null
+                        ? step.Duration is TimeSpan sd ? $" · noch {TestSession.Format(Max0(sd - step.Session.Elapsed))}" : " · automatisch"
+                        : "";
+                    _step.Text = $"Schritt {run.CurrentIndex + 1} von {run.Steps.Count}: {step.Name}{stepTime}";
+                    _time.Text = $"Gesamt: {TestSession.Format(run.Elapsed)} · noch ca. {FormatDuration(run.Remaining)} · fertig ca. {DateTime.Now + run.Remaining:HH:mm} Uhr";
+                    _progress.Value = run.Progress;
                 }
-                else
+                else if (cur != null)
                 {
-                    _time.Text = $"{TestSession.Format(s.Elapsed)} · unbegrenzt";
-                    _progress.Value = 0;
+                    _step.Text = "";
+                    if (cur.Duration is TimeSpan d)
+                    {
+                        _time.Text = $"{TestSession.Format(cur.Elapsed)} von {TestSession.Format(d)} · noch {TestSession.Format(Max0(d - cur.Elapsed))}";
+                        _progress.Value = Math.Clamp(cur.Elapsed / d, 0, 1);
+                    }
+                    else
+                    {
+                        _time.Text = $"{TestSession.Format(cur.Elapsed)}{(run.Steps[0].Duration == null && _testPage == Page.Benchmark ? " · endet automatisch" : " · unbegrenzt")}";
+                        _progress.Value = 0;
+                    }
                 }
             }
-            else
+            else if (run.EndTime != null)
             {
-                _state.Text = s.ResultText;
-                _state.Foreground = s.Result switch
+                _state.Text = run.ResultText;
+                _state.Foreground = run.Result switch
                 {
-                    SessionResult.Passed or SessionResult.PassedManualStop => Palette.Green,
-                    SessionResult.Failed or SessionResult.Crashed => Palette.Red,
+                    RunResult.Passed or RunResult.PassedWithNotes => Palette.Green,
+                    RunResult.Failed => Palette.Red,
                     _ => Palette.Orange,
                 };
-                _time.Text = $"{s.StartTime:HH:mm} – {s.EndTime:HH:mm} Uhr · Dauer {TestSession.Format(s.Elapsed)}";
-                _progress.Value = s.Result == SessionResult.Passed ? 1 : _progress.Value;
-                if (s.Result != SessionResult.Running) UpdateControls();
+                _step.Text = "";
+                _time.Text = $"{run.StartTime:HH:mm} – {run.EndTime:HH:mm} Uhr · Dauer {TestSession.Format(run.Elapsed)}";
+                if (run.Result is RunResult.Passed or RunResult.PassedWithNotes) _progress.Value = 1;
+                if (_startBtn.Content as string == "STOPP") UpdateControls();
+            }
+
+            // step status in the complete-check list
+            if (run.IsCompleteCheck)
+            {
+                foreach (var row in _checkRows)
+                {
+                    var st = run.Steps.FirstOrDefault(x => x.Name == row.info.Name);
+                    if (st == null) { row.status.Text = ""; continue; }
+                    bool active = run.IsRunning && run.Current == st;
+                    row.status.Text = active ? "● läuft" : st.ResultLabel;
+                    row.status.Foreground = active ? Palette.Accent : st.SkipReason != null ? Palette.Muted : st.Session?.Result switch
+                    {
+                        SessionResult.Passed or SessionResult.PassedManualStop => Palette.Green,
+                        SessionResult.Failed => Palette.Red,
+                        SessionResult.Crashed => Palette.Orange,
+                        null => Palette.Muted,
+                        _ => Palette.Orange,
+                    };
+                }
             }
         }
 
@@ -702,7 +990,7 @@ public sealed class MainWindow : Window
             var latest = _hub.Latest;
             if (latest != null) UpdateSummary(latest);
             TimeSpan window = TimeSpan.FromMinutes(5);
-            if (s != null && s.IsRunning) window = TimeSpan.FromSeconds(Math.Clamp(s.Elapsed.TotalSeconds + 30, 120, 3600));
+            if (run != null && run.IsRunning) window = TimeSpan.FromSeconds(Math.Clamp(run.Elapsed.TotalSeconds + 30, 120, 6 * 3600));
             if (_content.Content == _shell)
             {
                 var data = _hub.History(window);
@@ -711,6 +999,8 @@ public sealed class MainWindow : Window
             if (_content.Content == _sensorsPage) _sensorTable.Update(_hub.Stats());
         }
     }
+
+    private static TimeSpan Max0(TimeSpan t) => t > TimeSpan.Zero ? t : TimeSpan.Zero;
 
     private static void AppendLog(TextBox box, List<string> lines, int maxLines)
     {

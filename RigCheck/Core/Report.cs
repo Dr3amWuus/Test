@@ -1,12 +1,14 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text;
 using RigCheck.Core.Hardware;
 using RigCheck.Core.Sensors;
+using RigCheck.Core.Tests;
 
 namespace RigCheck.Core;
 
-/// <summary>Creates a self-contained HTML report (system, result, errors, sensor statistics, charts).</summary>
+/// <summary>Creates the customer report (HTML, converted to PDF with the Edge/Chrome print engine).</summary>
 public static class Report
 {
     public static string DefaultFolder
@@ -19,47 +21,184 @@ public static class Report
         }
     }
 
-    public static string Save(TestSession session, SensorHub hub, string customer, string notes, string? folder = null)
+    public sealed record SaveResult(string? PdfPath, string? HtmlPath, string? Problem);
+
+    /// <summary>Saves the report as PDF (and HTML if requested or if the PDF could not be created).</summary>
+    public static SaveResult Save(TestRun run, SensorHub hub, string customer, string notes, string technician, string? folder = null, bool keepHtml = false)
     {
-        folder ??= DefaultFolder;
+        folder = string.IsNullOrWhiteSpace(folder) ? DefaultFolder : folder;
         Directory.CreateDirectory(folder);
-        string safeCustomer = string.Concat((customer ?? "").Where(c => char.IsLetterOrDigit(c) || c is '-' or '_' or ' ')).Trim().Replace(' ', '_');
-        string name = $"RigCheck_{session.StartTime:yyyy-MM-dd_HH-mm}{(safeCustomer.Length > 0 ? "_" + safeCustomer : "")}.html";
-        string path = Path.Combine(folder, name);
-        File.WriteAllText(path, Build(session, hub, customer ?? "", notes ?? ""), Encoding.UTF8);
-        return path;
+        string safe = string.Concat((customer ?? "").Where(c => char.IsLetterOrDigit(c) || c is '-' or '_' or ' ' or '.')).Trim();
+        if (safe.Length > 60) safe = safe[..60];
+        string baseName = $"{run.StartTime:yyyy-MM-dd HH-mm} RigCheck {(run.IsCompleteCheck ? "Komplettcheck" : run.Title)}{(safe.Length > 0 ? " - " + safe : "")}";
+        foreach (var c in Path.GetInvalidFileNameChars()) baseName = baseName.Replace(c, '_');
+
+        string html = Build(run, hub, customer ?? "", notes ?? "", technician ?? "");
+        string htmlPath = Path.Combine(folder, baseName + ".html");
+        string pdfPath = Path.Combine(folder, baseName + ".pdf");
+
+        string? problem = HtmlToPdf(html, pdfPath);
+        if (problem == null)
+        {
+            if (keepHtml) File.WriteAllText(htmlPath, html, Encoding.UTF8);
+            return new SaveResult(pdfPath, keepHtml ? htmlPath : null, null);
+        }
+        File.WriteAllText(htmlPath, html, Encoding.UTF8);
+        return new SaveResult(null, htmlPath, problem);
     }
+
+    // =====================================================================  PDF
+
+    /// <summary>Finds Microsoft Edge (installed on every Windows 10/11) or Chrome/Chromium.</summary>
+    public static string? FindBrowser()
+    {
+        var env = Environment.GetEnvironmentVariable("RIGCHECK_BROWSER");
+        if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
+        var candidates = new List<string>();
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var root in new[]
+                     {
+                         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                     })
+            {
+                if (string.IsNullOrEmpty(root)) continue;
+                candidates.Add(Path.Combine(root, @"Microsoft\Edge\Application\msedge.exe"));
+                candidates.Add(Path.Combine(root, @"Google\Chrome\Application\chrome.exe"));
+            }
+        }
+        else
+        {
+            candidates.AddRange(new[] { "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge" });
+        }
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    /// <summary>Converts HTML to PDF with the headless browser. Returns null on success, otherwise the problem.</summary>
+    public static string? HtmlToPdf(string html, string pdfPath)
+    {
+        string? browser = FindBrowser();
+        if (browser == null) return "Microsoft Edge / Chrome wurde nicht gefunden – Bericht wurde als HTML gespeichert.";
+        string tmp = Path.Combine(Path.GetTempPath(), "RigCheck_pdf_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string htmlFile = Path.Combine(tmp, "report.html");
+            File.WriteAllText(htmlFile, html, Encoding.UTF8);
+            if (File.Exists(pdfPath)) File.Delete(pdfPath);
+
+            var psi = new ProcessStartInfo(browser) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
+            foreach (var a in new[]
+                     {
+                         "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+                         "--disable-sync", "--no-pdf-header-footer", "--print-to-pdf-no-header",
+                         $"--user-data-dir={Path.Combine(tmp, "profile")}", $"--print-to-pdf={pdfPath}", new Uri(htmlFile).AbsoluteUri,
+                     })
+                psi.ArgumentList.Add(a);
+            if (!OperatingSystem.IsWindows() && Environment.UserName == "root") psi.ArgumentList.Insert(0, "--no-sandbox");
+
+            using var p = Process.Start(psi)!;
+            p.StandardOutput.ReadToEndAsync();
+            p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(120_000)) { try { p.Kill(true); } catch { } return "PDF-Erstellung hat zu lange gedauert – Bericht wurde als HTML gespeichert."; }
+            for (int i = 0; i < 20 && !(File.Exists(pdfPath) && new FileInfo(pdfPath).Length > 0); i++) Thread.Sleep(100);
+            return File.Exists(pdfPath) && new FileInfo(pdfPath).Length > 0 ? null : "PDF konnte nicht erstellt werden – Bericht wurde als HTML gespeichert.";
+        }
+        catch (Exception ex) { return $"PDF konnte nicht erstellt werden ({ex.Message}) – Bericht wurde als HTML gespeichert."; }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { }
+        }
+    }
+
+    // =====================================================================  HTML
 
     private static string E(string s) => WebUtility.HtmlEncode(s);
     // InvariantGlobalization is on, so build the German number format by hand.
     private static readonly NumberFormatInfo De = new() { NumberDecimalSeparator = ",", NumberGroupSeparator = "." };
     private static string N(double v, string fmt = "0.0") => v.ToString(fmt, De);
+    private static string N(double? v, string fmt, string unit) => v is double d ? $"{N(d, fmt)} {unit}" : "–";
 
-    public static string Build(TestSession s, SensorHub hub, string customer, string notes)
+    private static string ResultColor(RunResult r) => r switch
+    {
+        RunResult.Passed => "#1f9d55",
+        RunResult.PassedWithNotes => "#3d8f5a",
+        RunResult.Failed => "#d64545",
+        _ => "#8a8f98",
+    };
+
+    private static string StepColor(RunStep s) => s.SkipReason != null ? "#8a8f98" : s.Session?.Result switch
+    {
+        SessionResult.Passed or SessionResult.PassedManualStop => "#1f9d55",
+        SessionResult.Failed => "#d64545",
+        SessionResult.Crashed => "#c07a00",
+        _ => "#8a8f98",
+    };
+
+    public static string Build(TestRun run, SensorHub hub, string customer, string notes, string technician)
     {
         var (totalRam, _) = SystemInfo.Memory();
+        var history = hub.HistorySince(run.StartTime.AddSeconds(-1)).Where(h => h.Time <= (run.EndTime ?? DateTime.Now).AddSeconds(1)).ToArray();
         var sb = new StringBuilder();
-        string color = s.Result switch
-        {
-            SessionResult.Passed or SessionResult.PassedManualStop => "#1f9d55",
-            SessionResult.Failed or SessionResult.Crashed => "#d64545",
-            _ => "#8a8f98",
-        };
+        string title = $"RigCheck Stabilitätsbericht {run.StartTime:dd.MM.yyyy}{(string.IsNullOrWhiteSpace(customer) ? "" : " – " + customer)}";
 
-        sb.Append("<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>RigCheck Bericht</title><style>");
-        sb.Append(@"body{font-family:Segoe UI,Inter,Arial,sans-serif;margin:32px auto;max-width:980px;color:#1d2026;background:#fff}
-h1{margin:0;font-size:26px}h2{font-size:17px;margin:28px 0 8px;border-bottom:2px solid #e6e8ec;padding-bottom:4px}
-.sub{color:#6b7280;margin-top:4px}.banner{margin-top:18px;padding:16px 20px;border-radius:10px;color:#fff;font-size:20px;font-weight:600}
-table{border-collapse:collapse;width:100%;font-size:13.5px}td,th{padding:5px 8px;border-bottom:1px solid #eceef1;text-align:left;vertical-align:top}
-th{background:#f6f7f9;font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums}.k{width:190px;color:#4b5563}
-.err{color:#b42318;font-family:Consolas,monospace;font-size:12.5px}.charts{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.chart{border:1px solid #e6e8ec;border-radius:8px;padding:8px}.chart b{font-size:13px}.foot{margin-top:36px;color:#9ca3af;font-size:12px}
-@media print{body{margin:10mm}}");
+        sb.Append($"<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\"><title>{E(title)}</title><style>");
+        sb.Append(@"@page{size:A4;margin:13mm 12mm}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}
+body{font-family:'Segoe UI',Inter,Arial,sans-serif;margin:28px auto;max-width:1000px;color:#1d2026;background:#fff;font-size:13px}
+@media print{body{margin:0;max-width:none}}
+h1{margin:0;font-size:24px}h2{font-size:15.5px;margin:22px 0 8px;border-bottom:2px solid #e6e8ec;padding-bottom:4px;break-after:avoid}
+.sub{color:#6b7280;margin-top:3px}.head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px}
+.by{text-align:right;color:#4b5563;font-size:12px}
+.banner{margin-top:14px;padding:14px 18px;border-radius:10px;color:#fff;font-size:18px;font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.tile{border:1px solid #e6e8ec;border-radius:8px;padding:8px 10px;break-inside:avoid}.tile b{display:block;font-size:17px}.tile span{color:#6b7280;font-size:11px}
+table{border-collapse:collapse;width:100%;font-size:12px}td,th{padding:4px 7px;border-bottom:1px solid #eceef1;text-align:left;vertical-align:top}
+tr{break-inside:avoid}th{background:#f4f5f7;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.k{width:160px;color:#4b5563}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;color:#fff;font-size:11px;font-weight:600;white-space:nowrap}
+.step{border:1px solid #e6e8ec;border-radius:8px;padding:8px 12px;margin-bottom:8px;break-inside:avoid}.step .d{color:#4b5563;font-size:12px}
+.err{color:#b42318;font-family:Consolas,monospace;font-size:11.5px}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:10px}.chart{border:1px solid #e6e8ec;border-radius:8px;padding:6px 8px;break-inside:avoid}.chart b{font-size:12px}
+pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-space:pre-wrap}
+.foot{margin-top:24px;color:#9ca3af;font-size:11px}.page{break-before:page}");
         sb.Append("</style></head><body>");
-        sb.Append("<h1>RigCheck – Stabilitätsbericht</h1>");
-        sb.Append($"<div class=\"sub\">{E(s.Title)} · {s.StartTime:dd.MM.yyyy HH:mm} Uhr · Dauer {E(TestSession.Format(s.Elapsed))}</div>");
-        sb.Append($"<div class=\"banner\" style=\"background:{color}\">{E(s.ResultText)}</div>");
 
+        // ---- header ----
+        sb.Append("<div class=\"head\"><div><h1>RigCheck – Stabilitätsbericht</h1>");
+        sb.Append($"<div class=\"sub\">{E(run.IsCompleteCheck ? "Komplettcheck" : run.Title)} · {run.StartTime:dd.MM.yyyy HH:mm} – {(run.EndTime ?? DateTime.Now):HH:mm} Uhr · Dauer {E(TestSession.Format(run.Elapsed))}</div></div>");
+        if (!string.IsNullOrWhiteSpace(technician)) sb.Append($"<div class=\"by\">Geprüft von<br><b>{E(technician)}</b></div>");
+        sb.Append("</div>");
+        sb.Append($"<div class=\"banner\" style=\"background:{ResultColor(run.Result)}\">{E(run.ResultText)}</div>");
+
+        // ---- key values ----
+        var tiles = new List<(string v, string l)>();
+        double? Max(Func<SensorSnapshot, double?> f) { var l = history.Select(f).Where(x => x.HasValue).Select(x => x!.Value).ToList(); return l.Count == 0 ? null : l.Max(); }
+        double? Min(Func<SensorSnapshot, double?> f) { var l = history.Select(f).Where(x => x.HasValue).Select(x => x!.Value).ToList(); return l.Count == 0 ? null : l.Min(); }
+        if (Max(h => h.CpuTemp) is double ct) tiles.Add(($"{N(ct, "0")} °C", $"CPU-Temperatur max. (min. {N(Min(h => h.CpuTemp), "0", "°C")})"));
+        if (Max(h => h.CpuPower) is double cp) tiles.Add(($"{N(cp, "0")} W", "CPU-Leistung max."));
+        if (Max(h => h.GpuTemp) is double gt) tiles.Add(($"{N(gt, "0")} °C", $"GPU-Temperatur max.{(Max(h => h.GpuHotspot) is double hs ? $" (Hotspot {N(hs, "0")} °C)" : "")}"));
+        if (Max(h => h.GpuPower) is double gp) tiles.Add(($"{N(gp, "0")} W", "GPU-Leistung max."));
+        var bench = run.AllTests.OfType<CpuBenchmark>().FirstOrDefault(b => b.Results.Count > 0);
+        if (bench != null)
+        {
+            tiles.Add(($"{N(bench.Score, "0")}", "CPU-Benchmark (Punkte)"));
+            var st = bench.Results.FirstOrDefault(r => r.name.StartsWith("FP Single"));
+            var mt = bench.Results.FirstOrDefault(r => r.name.StartsWith("FP Multi"));
+            if (st.value > 0) tiles.Add(($"{N(st.value, "0.0")} / {N(mt.value, "0")}", "GFLOPS Single / Multi"));
+        }
+        var gpuBench = run.AllTests.OfType<GpuStressTest>().FirstOrDefault(g => g.StopAfterSeconds > 0 && g.AverageGflops > 0)
+                       ?? run.AllTests.OfType<GpuStressTest>().FirstOrDefault(g => g.AverageGflops > 0);
+        if (gpuBench != null) tiles.Add(($"{N(gpuBench.AverageGflops, "0")}", "GPU-Rechenleistung (GFLOPS)"));
+        var disk = run.AllTests.OfType<DiskStressTest>().FirstOrDefault(d => d.BestRead > 0);
+        if (disk != null) tiles.Add(($"{N(disk.BestRead, "0")} / {N(disk.BestWrite, "0")}", "Datenträger Lesen / Schreiben (MB/s)"));
+        tiles.Add(($"{run.ErrorCount}", "Fehler gesamt"));
+        sb.Append("<div class=\"tiles\">");
+        foreach (var (v, l) in tiles) sb.Append($"<div class=\"tile\"><b>{E(v)}</b><span>{E(l)}</span></div>");
+        sb.Append("</div>");
+
+        // ---- order ----
         if (!string.IsNullOrWhiteSpace(customer) || !string.IsNullOrWhiteSpace(notes))
         {
             sb.Append("<h2>Auftrag</h2><table>");
@@ -68,9 +207,9 @@ th{background:#f6f7f9;font-weight:600}td.n{text-align:right;font-variant-numeric
             sb.Append("</table>");
         }
 
+        // ---- system ----
         sb.Append("<h2>System</h2><table>");
-        sb.Append($"<tr><td class=k>Prozessor</td><td>{E(SystemInfo.CpuName)} ({Topology.PhysicalCount} Kerne / {Topology.LogicalCount} Threads)</td></tr>");
-        sb.Append($"<tr><td class=k>Befehlssätze</td><td>{E(SystemInfo.InstructionSets)}</td></tr>");
+        sb.Append($"<tr><td class=k>Prozessor</td><td>{E(SystemInfo.CpuName)} ({Topology.PhysicalCount} Kerne / {Topology.LogicalCount} Threads, {E(SystemInfo.InstructionSets)})</td></tr>");
         sb.Append($"<tr><td class=k>Arbeitsspeicher</td><td>{E(SystemInfo.FormatBytes(totalRam))}");
         foreach (var m in SystemInfo.MemoryModules()) sb.Append($"<br><span style=\"color:#6b7280\">{E(m)}</span>");
         sb.Append("</td></tr>");
@@ -79,36 +218,68 @@ th{background:#f6f7f9;font-weight:600}td.n{text-align:right;font-variant-numeric
         sb.Append($"<tr><td class=k>Betriebssystem</td><td>{E(SystemInfo.OsName)}</td></tr>");
         sb.Append("</table>");
 
-        sb.Append("<h2>Tests</h2><table><tr><th>Test</th><th>Einstellungen</th><th>Fehler</th><th>Leistung (zuletzt)</th></tr>");
-        foreach (var t in s.Tests)
-            sb.Append($"<tr><td>{E(t.Name)}</td><td>{E(t.Settings)}</td><td class=n>{t.ErrorCount}</td><td>{E(t.LiveStatus)}</td></tr>");
-        sb.Append("</table>");
-        foreach (var t in s.Tests)
+        // ---- step overview ----
+        sb.Append("<h2>Testübersicht</h2><table><tr><th>#</th><th>Test</th><th class=n>Dauer</th><th>Ergebnis</th><th class=n>Fehler</th><th class=n>CPU max</th><th class=n>CPU W</th><th class=n>GPU max</th><th class=n>GPU W</th></tr>");
+        int idx = 0;
+        foreach (var step in run.Steps)
         {
-            var lines = t.ReportLines().ToList();
-            if (lines.Count == 0) continue;
-            sb.Append($"<p><b>{E(t.Name)}</b><br>{string.Join("<br>", lines.Select(E))}</p>");
+            idx++;
+            var s = step.Session;
+            var pk = s != null ? TestRun.Peaks(hub, s) : default;
+            sb.Append($"<tr><td>{idx}</td><td>{E(step.Name)}</td><td class=n>{(s != null ? E(TestSession.Format(s.Elapsed)) : "–")}</td>");
+            sb.Append($"<td><span class=pill style=\"background:{StepColor(step)}\">{E(step.ResultLabel)}</span></td><td class=n>{s?.ErrorCount.ToString() ?? "–"}</td>");
+            sb.Append($"<td class=n>{N(pk.CpuTemp, "0", "°C")}</td><td class=n>{N(pk.CpuPower, "0", "W")}</td><td class=n>{N(pk.GpuTemp, "0", "°C")}</td><td class=n>{N(pk.GpuPower, "0", "W")}</td></tr>");
         }
-        sb.Append($"<p>Temperaturlimits: CPU {s.CpuTempLimit:0} °C, GPU {s.GpuTempLimit:0} °C · Bei Fehler stoppen: {(s.StopOnError ? "ja" : "nein")}</p>");
+        sb.Append("</table>");
+        sb.Append($"<p style=\"color:#6b7280\">Temperaturlimits: CPU {run.CpuTempLimit:0} °C, GPU {run.GpuTempLimit:0} °C · Jeder Test prüft seine Rechen- bzw. Speicherergebnisse; ein einziger Fehler gilt als instabil.</p>");
 
-        var history = hub.HistorySince(s.StartTime.AddSeconds(-1));
+        // ---- step details ----
+        sb.Append("<h2>Details</h2>");
+        idx = 0;
+        foreach (var step in run.Steps)
+        {
+            idx++;
+            sb.Append($"<div class=\"step\"><b>{idx}. {E(step.Name)}</b> <span class=pill style=\"background:{StepColor(step)}\">{E(step.ResultLabel)}</span>");
+            var s = step.Session;
+            if (s == null) { sb.Append($"<div class=d>{E(step.SkipReason ?? "")}</div></div>"); continue; }
+            var lines = new List<string>();
+            foreach (var t in s.Tests)
+            {
+                lines.Add($"{t.Name}: {t.Settings}");
+                lines.AddRange(t.ReportLines().Select(l => "   " + l));
+            }
+            var pk = TestRun.Peaks(hub, s);
+            var peaks = new List<string>();
+            if (pk.CpuClockAvg is double clk) peaks.Add($"CPU-Takt Ø {N(clk, "0")} MHz");
+            if (pk.Vcore is double vc) peaks.Add($"Vcore max {N(vc, "0.000")} V");
+            if (pk.GpuHotspot is double hs) peaks.Add($"GPU-Hotspot max {N(hs, "0")} °C");
+            if (peaks.Count > 0) lines.Add(string.Join(" · ", peaks));
+            if (s.Result is not (SessionResult.Passed or SessionResult.PassedManualStop)) lines.Add(s.ResultText);
+            sb.Append($"<div class=d>{string.Join("<br>", lines.Select(l => E(l).Replace("   ", "&nbsp;&nbsp;&nbsp;")))}</div></div>");
+        }
+
+        // ---- charts ----
         if (history.Length > 2)
         {
+            var markers = run.Sessions.Select((s, i) => (s.StartTime, (i + 1).ToString())).ToList();
+            if (!run.IsCompleteCheck) markers.Clear();
             sb.Append("<h2>Verlauf</h2><div class=\"charts\">");
-            sb.Append(Chart("CPU-Temperatur", "°C", history, h => h.CpuTemp, "#e4572e"));
-            sb.Append(Chart("CPU-Leistung", "W", history, h => h.CpuPower, "#f3a712"));
-            sb.Append(Chart("CPU-Takt (Ø)", "MHz", history, h => h.CpuClock, "#29b6f6"));
-            sb.Append(Chart("GPU-Temperatur", "°C", history, h => h.GpuTemp, "#a259ff"));
-            sb.Append(Chart("GPU-Leistung", "W", history, h => h.GpuPower, "#7bc950"));
-            sb.Append(Chart("Auslastung CPU", "%", history, h => h.CpuLoad, "#5c7cfa"));
+            sb.Append(Chart("CPU-Temperatur", "°C", history, h => h.CpuTemp, "#e4572e", markers));
+            sb.Append(Chart("CPU-Leistung", "W", history, h => h.CpuPower, "#f3a712", markers));
+            sb.Append(Chart("CPU-Takt (Ø)", "MHz", history, h => h.CpuClock, "#29b6f6", markers));
+            sb.Append(Chart("GPU-Temperatur", "°C", history, h => h.GpuTemp, "#a259ff", markers));
+            sb.Append(Chart("GPU-Leistung", "W", history, h => h.GpuPower, "#7bc950", markers));
+            sb.Append(Chart("CPU-Auslastung", "%", history, h => h.CpuLoad, "#5c7cfa", markers));
             sb.Append("</div>");
+            if (markers.Count > 0) sb.Append("<p style=\"color:#6b7280;font-size:11px\">Die gestrichelten Linien markieren den Beginn der Testschritte (Nummern wie in der Testübersicht).</p>");
         }
 
+        // ---- sensors ----
         var stats = hub.Stats().Where(x => x.Count > 0 && x.Last.Type is "Temperature" or "Power" or "Clock" or "Voltage" or "Fan" or "Load")
             .OrderBy(x => x.Last.Kind).ThenBy(x => x.Last.Hardware).ThenBy(x => x.Last.Type).ThenBy(x => x.Last.Name).ToList();
         if (stats.Count > 0)
         {
-            sb.Append("<h2>Sensoren während des Tests</h2><table><tr><th>Hardware</th><th>Sensor</th><th>Min</th><th>Ø</th><th>Max</th></tr>");
+            sb.Append("<h2>Sensorwerte während der Tests</h2><table><tr><th>Hardware</th><th>Sensor</th><th class=n>Min</th><th class=n>Ø</th><th class=n>Max</th></tr>");
             foreach (var st in stats)
             {
                 string fmt = st.Last.Unit == "V" ? "0.000" : st.Last.Unit is "MHz" or "U/min" ? "0" : "0.0";
@@ -117,24 +288,28 @@ th{background:#f6f7f9;font-weight:600}td.n{text-align:right;font-variant-numeric
             sb.Append("</table>");
         }
 
-        var errors = s.Errors;
+        // ---- errors ----
+        var errors = run.Sessions.SelectMany(s => s.Errors).OrderBy(e => e.Time).ToList();
         if (errors.Count > 0)
         {
-            sb.Append($"<h2>Fehler ({s.ErrorCount})</h2><table>");
-            foreach (var e in errors.Take(200))
-                sb.Append($"<tr><td style=\"width:80px\">{e.Time:HH:mm:ss}</td><td style=\"width:90px\">{E(e.Source)}</td><td class=err>{E(e.Message)}</td></tr>");
+            sb.Append($"<h2>Fehler ({run.ErrorCount})</h2><table>");
+            foreach (var e in errors.Take(150))
+                sb.Append($"<tr><td style=\"width:70px\">{e.Time:HH:mm:ss}</td><td style=\"width:90px\">{E(e.Source)}</td><td class=err>{E(e.Message)}</td></tr>");
             sb.Append("</table>");
         }
 
-        sb.Append("<h2>Protokoll</h2><pre style=\"font-size:12px;background:#f6f7f9;padding:10px;border-radius:8px;white-space:pre-wrap\">");
-        foreach (var l in s.FullLog.TakeLast(400)) sb.Append(E(l)).Append('\n');
+        // ---- log ----
+        var log = run.FullLog;
+        sb.Append("<h2 class=\"page\">Protokoll</h2><pre>");
+        if (log.Count > 250) sb.Append(E($"… ({log.Count - 250} ältere Zeilen ausgelassen)\n"));
+        foreach (var l in log.TakeLast(250)) sb.Append(E(l)).Append('\n');
         sb.Append("</pre>");
-        sb.Append($"<div class=\"foot\">Erstellt mit RigCheck {typeof(Report).Assembly.GetName().Version?.ToString(3)} am {DateTime.Now:dd.MM.yyyy HH:mm}</div>");
+        sb.Append($"<div class=\"foot\">Erstellt mit RigCheck {typeof(Report).Assembly.GetName().Version?.ToString(3)} am {DateTime.Now:dd.MM.yyyy HH:mm} Uhr</div>");
         sb.Append("</body></html>");
         return sb.ToString();
     }
 
-    private static string Chart(string title, string unit, SensorSnapshot[] h, Func<SensorSnapshot, double?> sel, string color)
+    private static string Chart(string title, string unit, SensorSnapshot[] h, Func<SensorSnapshot, double?> sel, string color, List<(DateTime t, string label)> markers)
     {
         var pts = h.Select(x => (t: x.Time, v: sel(x))).Where(p => p.v.HasValue).Select(p => (p.t, v: p.v!.Value)).ToList();
         if (pts.Count < 2) return "";
@@ -146,10 +321,11 @@ th{background:#f6f7f9;font-weight:600}td.n{text-align:right;font-variant-numeric
         string axisFmt = max - min < 10 ? "0.0" : "0";
         var t0 = pts[0].t; double span = Math.Max(1, (pts[^1].t - t0).TotalSeconds);
         var ci = CultureInfo.InvariantCulture;
+        double X(DateTime t) => L + (t - t0).TotalSeconds / span * (W - L - 6);
         string path = string.Join(" ", pts.Select((p, i) =>
-            $"{(i == 0 ? "M" : "L")}{(L + (p.t - t0).TotalSeconds / span * (W - L - 6)).ToString("0.0", ci)},{(6 + (1 - (p.v - min) / (max - min)) * (H - B - 6)).ToString("0.0", ci)}"));
+            $"{(i == 0 ? "M" : "L")}{X(p.t).ToString("0.0", ci)},{(6 + (1 - (p.v - min) / (max - min)) * (H - B - 6)).ToString("0.0", ci)}"));
         var sb = new StringBuilder();
-        sb.Append($"<div class=\"chart\"><b>{E(title)}</b> <span style=\"color:#6b7280;font-size:12px\">min {N(pts.Min(p => p.v), "0")} · Ø {N(pts.Average(p => p.v), "0")} · max {N(pts.Max(p => p.v), "0")} {E(unit)}</span>");
+        sb.Append($"<div class=\"chart\"><b>{E(title)}</b> <span style=\"color:#6b7280;font-size:11px\">min {N(pts.Min(p => p.v), "0")} · Ø {N(pts.Average(p => p.v), "0")} · max {N(pts.Max(p => p.v), "0")} {E(unit)}</span>");
         sb.Append($"<svg viewBox=\"0 0 {W} {H}\" width=\"100%\">");
         for (int i = 0; i <= 3; i++)
         {
@@ -157,9 +333,16 @@ th{background:#f6f7f9;font-weight:600}td.n{text-align:right;font-variant-numeric
             sb.Append($"<line x1=\"{L}\" x2=\"{W - 6}\" y1=\"{y.ToString("0.0", ci)}\" y2=\"{y.ToString("0.0", ci)}\" stroke=\"#eceef1\"/>");
             sb.Append($"<text x=\"{L - 4}\" y=\"{(y + 4).ToString("0.0", ci)}\" font-size=\"10\" text-anchor=\"end\" fill=\"#6b7280\">{N(val, axisFmt)}</text>");
         }
-        sb.Append($"<text x=\"{L}\" y=\"{H - 3}\" font-size=\"10\" fill=\"#6b7280\">0</text>");
-        sb.Append($"<text x=\"{W - 6}\" y=\"{H - 3}\" font-size=\"10\" text-anchor=\"end\" fill=\"#6b7280\">{E(TestSession.Format(TimeSpan.FromSeconds(span)))}</text>");
-        sb.Append($"<path d=\"{path}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.6\"/></svg></div>");
+        foreach (var (t, label) in markers)
+        {
+            if (t < t0 || t > pts[^1].t) continue;
+            string x = X(t).ToString("0.0", ci);
+            sb.Append($"<line x1=\"{x}\" x2=\"{x}\" y1=\"6\" y2=\"{H - B}\" stroke=\"#b8bec8\" stroke-dasharray=\"3,3\"/>");
+            sb.Append($"<text x=\"{x}\" y=\"{H - B + 11}\" font-size=\"9\" text-anchor=\"middle\" fill=\"#6b7280\">{E(label)}</text>");
+        }
+        sb.Append($"<text x=\"{L}\" y=\"{H - 1}\" font-size=\"9\" fill=\"#9ca3af\">0</text>");
+        sb.Append($"<text x=\"{W - 6}\" y=\"{H - 1}\" font-size=\"9\" text-anchor=\"end\" fill=\"#9ca3af\">{E(TestSession.Format(TimeSpan.FromSeconds(span)))}</text>");
+        sb.Append($"<path d=\"{path}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.5\"/></svg></div>");
         return sb.ToString();
     }
 }

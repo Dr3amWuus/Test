@@ -92,13 +92,28 @@ public sealed class GpuStressTest : StressTest
     public GpuTestMode Mode { get; set; } = GpuTestMode.Compute;
     public int LoadPercent { get; set; } = 100;
     public int VramPercent { get; set; } = 80;
+    /// <summary>&gt; 0: benchmark mode – ends by itself after this many seconds of full load.</summary>
+    public int StopAfterSeconds { get; set; }
+
+    public double AverageGflops => Mode == GpuTestMode.Compute && RunSeconds > 1 ? _rate.Total / RunSeconds / 1e9 : 0;
 
     private readonly RateMeter _rate = new();
     private long _dispatches;
     private uint _iterations;
     private long _vramBytes;
 
-    public override string Name => "GPU";
+    public override string Name => StopAfterSeconds > 0 ? "GPU-Benchmark" : "GPU";
+
+    public override IEnumerable<string> ReportLines()
+    {
+        if (RunSeconds <= 1) yield break;
+        if (Mode == GpuTestMode.Compute)
+        {
+            yield return $"Ø Rechenleistung: {AverageGflops:0} GFLOPS (FP32)";
+            if (StopAfterSeconds > 0) yield return $"GPU-Punkte: {AverageGflops / 10:0}";
+        }
+        else yield return $"Getesteter Grafikspeicher: {SystemInfo.FormatBytes(_vramBytes)}, Ø {_rate.Total / RunSeconds / 1e9:0.0} GB/s";
+    }
 
     public override string Settings => Mode == GpuTestMode.Compute
         ? $"{AdapterName}, Rechenlast {LoadPercent} %"
@@ -210,7 +225,8 @@ void main(uint3 tid : SV_DispatchThreadID)
 
             long flopsPerDispatch = (long)ThreadsTotal * _iterations * 8 * 4 * 3;
             uint lastErrors = 0;
-            while (!ct.IsCancellationRequested)
+            MarkLoadStarted();
+            while (!ct.IsCancellationRequested && (StopAfterSeconds <= 0 || RunSeconds < StopAfterSeconds))
             {
                 var sw = Stopwatch.StartNew();
                 ctx.Dispatch(Groups, 1, 1);
@@ -234,6 +250,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         finally
         {
+            MarkLoadStopped();
             try { ctx.ClearState(); } catch { }
         }
     }
@@ -271,6 +288,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             ctx.CSSetShader(shader);
             ctx.CSSetConstantBuffer(0, cb);
             uint pass = 0, lastErrors = 0;
+            MarkLoadStarted();
             while (!ct.IsCancellationRequested)
             {
                 for (uint phase = 0; phase < 2 && !ct.IsCancellationRequested; phase++)
@@ -299,6 +317,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         finally
         {
+            MarkLoadStopped();
             try { ctx.ClearState(); } catch { }
             foreach (var (b, u) in buffers) { u.Dispose(); b.Dispose(); }
         }

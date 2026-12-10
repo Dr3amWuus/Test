@@ -33,6 +33,12 @@ public abstract class StressTest
 
     public void Attach(ITestHost host) => _host = host;
 
+    private readonly System.Diagnostics.Stopwatch _runClock = new();
+    /// <summary>Seconds since the test started its actual load (after setup), for averages.</summary>
+    protected double RunSeconds => _runClock.Elapsed.TotalSeconds;
+    protected void MarkLoadStarted() => _runClock.Restart();
+    protected void MarkLoadStopped() => _runClock.Stop();
+
     protected void Log(string message) => _host?.Log($"[{Name}] {message}");
 
     protected void ReportError(string message)
@@ -65,6 +71,15 @@ public abstract class StressTest
             if (exceptions.Count > 0) throw new AggregateException(exceptions);
         }, TaskCreationOptions.LongRunning);
     }
+}
+
+/// <summary>Does nothing – used to record idle temperatures before the load tests.</summary>
+public sealed class IdleTest : StressTest
+{
+    public override string Name => "Leerlauf";
+    public override string Settings => "keine Last – Messung der Leerlauf-Temperaturen";
+    public override string LiveStatus => "Messung läuft";
+    public override Task RunAsync(CancellationToken ct) => Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => { });
 }
 
 /// <summary>Moving-window rate meter (e.g. FLOP/s, bytes/s).</summary>

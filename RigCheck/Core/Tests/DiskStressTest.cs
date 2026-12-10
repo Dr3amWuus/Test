@@ -13,6 +13,8 @@ public sealed unsafe class DiskStressTest : StressTest
 {
     public string Drive { get; set; } = OperatingSystem.IsWindows() ? "C:\\" : "/tmp";
     public int SizeGb { get; set; } = 4;
+    /// <summary>0 = run until stopped, otherwise end after this many passes (quick test).</summary>
+    public int MaxPasses { get; set; }
 
     private const int BlockSize = 8 << 20; // 8 MB
     private readonly RateMeter _rate = new();
@@ -21,7 +23,9 @@ public sealed unsafe class DiskStressTest : StressTest
     private int _pass;
 
     public override string Name => "Datenträger";
-    public override string Settings => $"Laufwerk {Drive}, {SizeGb} GB Testdatei";
+    public override string Settings => $"Laufwerk {Drive}, {SizeGb} GB Testdatei" + (MaxPasses == 1 ? ", 1 Durchlauf" : MaxPasses > 1 ? $", {MaxPasses} Durchläufe" : "");
+    public double BestWrite => _bestWrite;
+    public double BestRead => _bestRead;
     public override string LiveStatus => $"{_phase} {_rate.Rate / 1e6:0} MB/s · Durchlauf {_pass + 1}" +
                                          (_lastWrite > 0 ? $" · zuletzt Schreiben {_lastWrite:0} / Lesen {_lastRead:0} MB/s" : "");
 
@@ -52,7 +56,7 @@ public sealed unsafe class DiskStressTest : StressTest
         Log($"Gestartet: {Settings}");
         try
         {
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && (MaxPasses == 0 || _pass < MaxPasses))
             {
                 ulong seed = 0xD15C0000UL + (ulong)_pass * 1000003UL;
 
