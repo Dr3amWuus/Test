@@ -175,6 +175,12 @@ window.addEventListener('resize', resizeCharts);
 
 // ------------------------------------------------------------------ views
 function renderLogin(msg = '') {
+  // The form is built only once: rebuilding it (e.g. on every refresh) would wipe the typed password and close the keyboard.
+  const existing = $('#login');
+  if (existing) {
+    if (msg) { existing.querySelector('.err').textContent = msg; const pw = $('#pw'); pw.value = ''; pw.focus(); }
+    return;
+  }
   view.innerHTML = `<form class="login" id="login">
     <img src="icon-192.png" width="72" height="72" alt="">
     <h1 style="margin:14px 0 4px;font-size:22px">RigCheck Hub</h1>
@@ -185,8 +191,13 @@ function renderLogin(msg = '') {
   $('#tabs').hidden = true;
   $('#login').onsubmit = async e => {
     e.preventDefault();
-    const r = await fetch('api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('#pw').value }) });
-    if (r.ok) { S.needLogin = false; $('#tabs').hidden = false; refresh(); } else renderLogin('Falsches Passwort.');
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    try {
+      const r = await fetch('api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('#pw').value }) });
+      if (r.ok) { S.needLogin = false; $('#tabs').hidden = false; view.innerHTML = ''; refresh(); return; }
+      renderLogin('Falsches Passwort.');
+    } catch { renderLogin('Server nicht erreichbar.'); }
+    btn.disabled = false;
   };
 }
 
@@ -370,7 +381,8 @@ function render() {
 
 // ------------------------------------------------------------------ data
 async function refresh() {
-  if (S.busy) return;
+  // not logged in: no polling (the login form must stay untouched while typing)
+  if (S.busy || S.needLogin) return;
   S.busy = true;
   try {
     const o = await api('api/overview');
