@@ -216,7 +216,9 @@ function renderList() {
     return;
   }
   view.innerHTML = o.pcs.map(p => {
-    const st = p.status, run = st.run, state = pcState(p), s = st.sensors;
+    const st = p.status, run = st.run, state = pcState(p);
+    // offline: no current values – only what is known from the last test (max, errors)
+    const live = p.secondsAgo <= S.offlineSeconds, s = live ? st.sensors : {};
     const errors = run ? run.errors : 0;
     return `<div class="card pc" data-pc="${esc(p.id)}">
       <div class="row"><div class="grow"><div class="name">${esc(st.pcName)}</div>
@@ -225,8 +227,8 @@ function renderList() {
       ${run ? `<div class="step">${stepLine(run)}</div>${progressBlock(run, state)}` : ''}
       ${run && !run.running ? findingsBlock(run.findings, true) : ''}
       <div class="tiles">
-        ${tile('CPU', num(s.cpuTemp), '°C', run?.cpuTempMax != null ? `max ${num(mx(run.cpuTempMax, run.running && s.cpuTemp))} °C` : '', spark(p.spark, 'ct', COL.cpu), '', COL.cpu)}
-        ${tile('GPU', num(s.gpuTemp), '°C', run?.gpuTempMax != null ? `max ${num(mx(run.gpuTempMax, run.running && s.gpuTemp))} °C` : '', spark(p.spark, 'gt', COL.gpu), '', COL.gpu)}
+        ${tile('CPU', num(s.cpuTemp), live ? '°C' : '', run?.cpuTempMax != null ? `max ${num(mx(run.cpuTempMax, run.running && s.cpuTemp))} °C` : live ? '' : 'offline', live ? spark(p.spark, 'ct', COL.cpu) : '', '', COL.cpu)}
+        ${tile('GPU', num(s.gpuTemp), live ? '°C' : '', run?.gpuTempMax != null ? `max ${num(mx(run.gpuTempMax, run.running && s.gpuTemp))} °C` : live ? '' : 'offline', live ? spark(p.spark, 'gt', COL.gpu) : '', '', COL.gpu)}
         ${tile('Fehler', num(errors), '', run ? (errors > 0 ? 'Achtung!' : 'keine') : '', '', errors > 0 ? 'bad' : '')}
       </div></div>`;
   }).join('');
@@ -235,9 +237,12 @@ function renderList() {
 function renderDetail() {
   const d = S.detail;
   if (!d) { view.innerHTML = '<div class="empty">Lade …</div>'; return; }
-  const st = d.status, run = st.run, s = st.sensors, sys = st.system || {};
+  const st = d.status, run = st.run, sys = st.system || {};
   const p = { status: st, secondsAgo: d.secondsAgo }, state = pcState(p);
   const online = d.secondsAgo <= S.offlineSeconds, running = run?.running;
+  // offline: no current values (they would only be the last ones sent)
+  const s = online ? st.sensors : {};
+  const u = unit => online ? unit : '';
   const pts = d.history.map(h => ({ t: h.t, ct: h.ct, gt: h.gt, cp: h.cp, gp: h.gp }));
   const hasGpu = pts.some(q => q.gt != null) || s.gpuTemp != null;
   const tempSeries = [{ key: 'ct', name: 'CPU', color: COL.cpu }].concat(hasGpu ? [{ key: 'gt', name: 'GPU', color: COL.gpu }] : []);
@@ -271,16 +276,17 @@ function renderDetail() {
     ${cmd}
     ${run && run.findings && run.findings.length ? `<h2>Bewertung</h2><div class="card verdict v-${esc(run.verdict || 'grey')}"><div class="vt">${esc(run.verdictText || run.resultText)}</div>${findingsBlock(run.findings, false)}</div>` : ''}
     <h2>Live-Werte</h2>
-    <div class="card"><div class="tiles six" style="margin-top:0">
-      ${tile('CPU-Temp.', num(s.cpuTemp), '°C', run?.cpuTempMax != null ? `max ${num(mx(run.cpuTempMax, run.running && s.cpuTemp))}` : '', '', '', COL.cpu)}
-      ${tile('CPU-Leistung', num(s.cpuPower), 'W', s.cpuClock ? num(s.cpuClock) + ' MHz' : '')}
-      ${tile('CPU-Last', num(s.cpuLoad), '%', s.ramLoad != null ? `RAM ${num(s.ramLoad)} %` : '')}
-      ${tile('GPU-Temp.', num(s.gpuTemp), '°C', s.gpuHotspot != null ? `Hotspot ${num(s.gpuHotspot)}` : run?.gpuTempMax != null ? `max ${num(run.gpuTempMax)}` : '', '', '', COL.gpu)}
-      ${tile('GPU-Leistung', num(s.gpuPower), 'W', s.gpuLoad != null ? `Last ${num(s.gpuLoad)} %` : '')}
+    <div class="card">${online ? '' : `<div class="note" style="margin:0 0 10px">PC ist offline – keine aktuellen Werte. Letzter Kontakt vor ${dur(d.secondsAgo)}${d.lastSeen ? ` (${new Date(d.lastSeen).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr)` : ''}.</div>`}
+    <div class="tiles six" style="margin-top:0">
+      ${tile('CPU-Temp.', num(s.cpuTemp), u('°C'), run?.cpuTempMax != null ? `max ${num(mx(run.cpuTempMax, run.running && s.cpuTemp))} °C` : '', '', '', COL.cpu)}
+      ${tile('CPU-Leistung', num(s.cpuPower), u('W'), s.cpuClock ? num(s.cpuClock) + ' MHz' : '')}
+      ${tile('CPU-Last', num(s.cpuLoad), u('%'), s.ramLoad != null ? `RAM ${num(s.ramLoad)} %` : '')}
+      ${tile('GPU-Temp.', num(s.gpuTemp), u('°C'), s.gpuHotspot != null ? `Hotspot ${num(s.gpuHotspot)}` : run?.gpuTempMax != null ? `max ${num(run.gpuTempMax)} °C` : '', '', '', COL.gpu)}
+      ${tile('GPU-Leistung', num(s.gpuPower), u('W'), s.gpuLoad != null ? `Last ${num(s.gpuLoad)} %` : '')}
       ${tile('Fehler', num(run?.errors ?? 0), '', '', '', (run?.errors ?? 0) > 0 ? 'bad' : '')}
     </div></div>
-    ${chart('c-temp', 'Temperaturen', '°C', tempSeries, pts)}
-    ${chart('c-pow', 'Leistungsaufnahme', 'W', powSeries, pts)}
+    ${chart('c-temp', online ? 'Temperaturen' : 'Temperaturen – bis zum letzten Kontakt', '°C', tempSeries, pts)}
+    ${chart('c-pow', online ? 'Leistungsaufnahme' : 'Leistungsaufnahme – bis zum letzten Kontakt', 'W', powSeries, pts)}
     ${steps}
     ${st.log?.length ? `<h2>Protokoll</h2><div class="card" style="padding:8px"><div class="log" id="log">${esc(st.log.join('\n'))}</div></div>` : ''}
     ${reports}
