@@ -1,0 +1,5 @@
+{
+  "name": "dr3amwuus-mods",
+  "owner": { "name": "dr3amwuus" },
+  "plugins": [{ "name": "jarvis-crab", "source": "./jarvis-crab" }]
+}

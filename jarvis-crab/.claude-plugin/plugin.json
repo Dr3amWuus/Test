@@ -1,0 +1,1 @@
+{ "name": "jarvis-crab", "version": "0.1.0", "description": "Jarvis-style HUD pane with an animated 8-bit crab", "types": "./types/index.d.ts" }
