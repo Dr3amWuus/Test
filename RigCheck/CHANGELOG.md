@@ -1,5 +1,9 @@
 # RigCheck – Änderungen
 
+## v4.0.1
+
+- Cinebench: Punktzahl wird jetzt auch gelesen, wenn Cinebench sie direkt ins Konsolenfenster schreibt (vorher „fehlgeschlagen“, obwohl Cinebench getestet hatte).
+
 ## v4.0.0
 
 Korrekturen von zwei Fehlbewertungen, die bei einem echten Testlauf aufgefallen sind
