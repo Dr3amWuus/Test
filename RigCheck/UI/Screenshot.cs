@@ -34,6 +34,7 @@ public static class Screenshot
         var w = new MainWindow(hub, startTimer: false) { Width = 1440, Height = int.Parse(Arg("--height", "900")) };
         w.Show();
         w.SelectPage(page);
+        if (args.Contains("--select-all")) w.SetAllChecks(true);
         if (Arg("--chart-range", "") is { Length: > 0 } range) w.SetChartRange(range);
         if (int.TryParse(Arg("--big-chart", ""), out int big)) w.EnlargeChart(big);
         if (runSeconds > 0)

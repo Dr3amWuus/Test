@@ -11,6 +11,8 @@
 - **PDF-Bericht:** vor dem Erstellen auswählen, was in den Bericht kommt (Bewertung, System, Laufwerke, Testübersicht, Details, Drosselung, Diagramme, Sensortabelle, WHEA, Fehlerliste, Protokoll), mit Vorschau im Browser. Die Auswahl gilt auch für den automatischen Bericht.
 - **Fix GPU-Auslastung 0 %:** bei manchen Karten (z. B. RTX 50) liefert der Sensor „GPU Core“ immer 0 %; jetzt zählt die tatsächliche Auslastung (3D/Compute). Außerdem wird bei Ryzen mit integrierter Grafik immer die richtige Grafikkarte angezeigt.
 - Bericht: neues Diagramm „GPU-Auslastung“.
+- **Diagramm-Zeiträume überarbeitet:** über den Diagrammen steht jetzt genau, was angezeigt wird („Letzte 5 Minuten (14:02 – jetzt)“, „Komplettcheck: 13:10 – jetzt (1 Std. 52 min, läuft)“). Die Zeitachse hat echte Uhrzeiten mit Hilfslinien.
+  „Gesamter Test“: die 30 s vor dem Start sind grau hinterlegt, beim Komplettcheck markieren gestrichelte Linien mit Nummer den Beginn jedes Testschritts, das Fadenkreuz zeigt den Schritt an, und je Diagramm steht Ø und Maximum während des Tests.
 
 ## v4.0.1
 

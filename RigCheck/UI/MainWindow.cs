@@ -315,6 +315,7 @@ public sealed class MainWindow : Window
     private UniformGrid _chartGrid = null!;
     private LineChart? _bigChart;
     private readonly List<(string key, ToggleButton btn)> _rangeButtons = new();
+    private TextBlock _rangeCaption = null!;
 
     private Control BuildShell()
     {
@@ -338,7 +339,9 @@ public sealed class MainWindow : Window
             _rangeButtons.Add((key, b));
             bar.Children.Add(b);
         }
-        bar.Children.Add(new TextBlock { Text = "· Diagramm anklicken = groß", Foreground = Palette.Muted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
+        _rangeCaption = new TextBlock { Foreground = Palette.Text, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        bar.Children.Add(_rangeCaption);
+        bar.Children.Add(new TextBlock { Text = "· Maus drauf = Werte · Klick = groß", Foreground = Palette.Muted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) });
         Grid.SetRow(bar, 1);
         grid.Children.Add(bar);
 
@@ -415,36 +418,43 @@ public sealed class MainWindow : Window
 
     private void UpdateCharts(TestRun? run)
     {
+        static string Clock(DateTime t) => t.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         switch (_cfg.ChartRange)
         {
             case "run":
-                // the running test, otherwise the last one, otherwise everything recorded since start
-                var last = run;
-                if (last != null)
+                if (run != null)
                 {
-                    // 30 s before the start as reference (idle values)
-                    var start = last.StartTime.AddSeconds(-30);
-                    var end = last.EndTime ?? DateTime.Now;
+                    // the running test, otherwise the last one; 30 s before the start as reference (idle values, shaded)
+                    var start = run.StartTime.AddSeconds(-30);
+                    var end = run.EndTime ?? DateTime.Now;
                     var data = _hub.HistorySince(start).Where(d => d.Time <= end.AddSeconds(1)).ToArray();
-                    foreach (var c in _charts) c.SetRange(data, start, end);
+                    var steps = run.IsCompleteCheck
+                        ? run.Steps.Select((st, i) => (st, i)).Where(x => x.st.Session != null).Select(x => (x.st.Session!.StartTime, (x.i + 1).ToString(), x.st.Name)).ToList()
+                        : new List<(DateTime, string, string)>();
+                    var ctx = new ChartContext(run.StartTime, steps);
+                    foreach (var c in _charts) c.SetRange(data, start, end, ctx);
+                    _rangeCaption.Text = $"{run.Title}: {Clock(run.StartTime)} – {(run.IsRunning ? "jetzt" : Clock(end))} ({TestSession.Format(run.Elapsed)}{(run.IsRunning ? ", läuft" : "")})";
                 }
                 else
                 {
                     var data = _hub.History(SensorHub.MaxHistory);
                     var start = data.Length > 0 ? data[0].Time : DateTime.Now;
                     foreach (var c in _charts) c.SetRange(data, start, data.Length > 0 ? data[^1].Time : DateTime.Now);
+                    _rangeCaption.Text = $"Noch kein Test – alles seit Programmstart ({Clock(start)} – jetzt)";
                 }
                 break;
             case "5min":
             {
                 var data = _hub.History(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(5));
                 foreach (var c in _charts) c.SetLive(data, TimeSpan.FromMinutes(5));
+                _rangeCaption.Text = $"Letzte 5 Minuten ({Clock(DateTime.Now.AddMinutes(-5))} – jetzt)";
                 break;
             }
             default:
             {
                 var data = _hub.History(TimeSpan.FromSeconds(35));
                 foreach (var c in _charts) c.SetLive(data, TimeSpan.FromSeconds(30));
+                _rangeCaption.Text = "Letzte 30 Sekunden";
                 break;
             }
         }

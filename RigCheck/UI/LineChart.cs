@@ -9,6 +9,9 @@ namespace RigCheck.UI;
 
 public sealed record ChartSeries(string Name, Color Color, Func<SensorSnapshot, double?> Selector);
 
+/// <summary>"Gesamter Test": when the test started (the time before is shaded) and where its steps begin.</summary>
+public sealed record ChartContext(DateTime TestStart, IReadOnlyList<(DateTime Time, string Label, string Name)> Steps);
+
 /// <summary>
 /// Line chart for sensor history. Two kinds of time axis:
 /// <list type="bullet">
@@ -38,6 +41,7 @@ public sealed class LineChart : Control
     private DateTime _start, _end;
     private double _yMin = double.NaN, _yMax = double.NaN;
     private string _scaleKey = "";
+    private ChartContext? _ctx;
     private Point? _hover;
     private DateTime? _frozenEnd;
 
@@ -69,14 +73,15 @@ public sealed class LineChart : Control
     public void SetLive(SensorSnapshot[] data, TimeSpan window)
     {
         ResetScaleIf($"live{window.TotalSeconds}");
-        _data = data; _window = window; _live = true;
+        _data = data; _window = window; _live = true; _ctx = null;
         InvalidateVisual();
     }
 
     /// <summary>Fixed range, e.g. the whole test.</summary>
-    public void SetRange(SensorSnapshot[] data, DateTime start, DateTime end)
+    public void SetRange(SensorSnapshot[] data, DateTime start, DateTime end, ChartContext? context = null)
     {
         ResetScaleIf($"range{start.Ticks}");
+        _ctx = context;
         _data = data; _start = start; _end = end > start.AddSeconds(10) ? end : start.AddSeconds(10); _live = false;
         InvalidateVisual();
     }
@@ -110,15 +115,23 @@ public sealed class LineChart : Control
             var main = Text(Val(Series[0]), 15, new SolidColorBrush(Series[0].Color), FontWeight.Bold);
             ctx.DrawText(main, new Point(b.Width - 14 - main.Width, 8));
         }
+        // whole test: Ø and max of every series during the test (without the 30 s before the start)
+        string Stats(ChartSeries s)
+        {
+            var v = _data.Where(d => d.Time >= _ctx!.TestStart && d.Time <= _end).Select(s.Selector).Where(x => x.HasValue).Select(x => x!.Value).ToList();
+            return v.Count == 0 ? "–" : $"Ø {v.Average().ToString(Format, CultureInfo.InvariantCulture)} · max {V(v.Max())}";
+        }
+        bool stats = !_live && _ctx != null;
         double top = 34;
-        if (Series.Count > 1)
+        if (Series.Count > 1 || stats)
         {
             double x = 14;
             foreach (var s in Series)
             {
                 var brush = new SolidColorBrush(s.Color);
                 ctx.DrawEllipse(brush, null, new Point(x + 3, 37), 3, 3);
-                var t = Text($"{s.Name} {Val(s)}", 10.5, TitleBrush);
+                string name = Series.Count > 1 ? s.Name + " " : stats ? "im Test " : "";
+                var t = Text(name + (stats ? Stats(s) : Val(s)), 10.5, TitleBrush);
                 ctx.DrawText(t, new Point(x + 10, 30));
                 x += t.Width + 24;
             }
@@ -151,6 +164,7 @@ public sealed class LineChart : Control
             ctx.DrawText(lbl, new Point(plot.Left - 6 - lbl.Width, y - lbl.Height / 2));
         }
         DrawTimeAxis(ctx, plot, start, end);
+        if (_ctx != null && !_live) DrawSteps(ctx, plot, start, span);
 
         using (ctx.PushClip(plot.Inflate(1)))
         {
@@ -221,6 +235,7 @@ public sealed class LineChart : Control
     private void DrawMaxMarker(DrawingContext ctx, Rect plot, DateTime start, DateTime end, Func<DateTime, double, Point> at)
     {
         if (Series.Count == 0) return;
+        if (!_live && _ctx != null && _ctx.TestStart > start) start = _ctx.TestStart; // only the test itself
         var sel = Series[0].Selector;
         SensorSnapshot? top = null; double topV = double.MinValue;
         foreach (var d in _data)
@@ -253,6 +268,12 @@ public sealed class LineChart : Control
         string head = when.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         if (_live) head += $"  ·  vor {Math.Max(0, (DateTime.Now - when).TotalSeconds):0} s";
         lines.Add((null, Text(head, 11, TitleBrush, FontWeight.SemiBold)));
+        if (!_live && _ctx != null)
+        {
+            string phase = when < _ctx.TestStart ? "vor dem Teststart"
+                : _ctx.Steps.LastOrDefault(st => st.Time <= when) is { Name: not null } st && _ctx.Steps.Count > 0 ? $"{st.Label}. {st.Name}" : "";
+            if (phase.Length > 0) lines.Add((null, Text(phase, 10.5, TitleBrush)));
+        }
         foreach (var s in Series)
         {
             double? v = snap != null ? s.Selector(snap) : null;
@@ -316,27 +337,61 @@ public sealed class LineChart : Control
         return result;
     }
 
+    private static readonly IPen TickPen = new Pen(new SolidColorBrush(Color.Parse("#20252e")), 1);
+    private static readonly int[] TickSteps = { 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600 };
+
+    /// <summary>Clock times along the bottom (e.g. every minute) with faint vertical lines.</summary>
     private void DrawTimeAxis(DrawingContext ctx, Rect plot, DateTime start, DateTime end)
     {
         double y = plot.Bottom + 4;
+        double span = Math.Max(1, (end - start).TotalSeconds);
+        int step = TickSteps.FirstOrDefault(st => span / st <= Math.Max(2, plot.Width / 62), TickSteps[^1]);
+        string fmt = step < 60 ? "HH:mm:ss" : "HH:mm";
+        double rightReserve = 0;
         if (_live)
         {
-            string w = _window.TotalMinutes >= 1 ? $"−{_window.TotalMinutes:0} min" : $"−{_window.TotalSeconds:0} s";
-            ctx.DrawText(Text(w, 10, AxisBrush), new Point(plot.Left, y));
             var now = Text(_frozenEnd != null ? "angehalten" : "jetzt", 10, _frozenEnd != null ? TitleBrush : AxisBrush);
             ctx.DrawText(now, new Point(plot.Right - now.Width, y));
-            return;
+            rightReserve = now.Width + 8;
         }
-        // whole test: clock times at start, middle and end
-        string F(DateTime t) => t.ToString("HH:mm", CultureInfo.InvariantCulture);
-        var a = Text($"{F(start)}  ·  {Duration(end - start)}", 10, AxisBrush);
-        ctx.DrawText(a, new Point(plot.Left, y));
-        var e = Text(F(end), 10, AxisBrush);
-        ctx.DrawText(e, new Point(plot.Right - e.Width, y));
-        if (plot.Width > 360)
+        long firstTick = (long)Math.Ceiling(start.Ticks / (double)TimeSpan.TicksPerSecond / step) * step;
+        for (long t = firstTick; ; t += step)
         {
-            var m = Text(F(start + (end - start) / 2), 10, AxisBrush);
-            ctx.DrawText(m, new Point(plot.Left + plot.Width / 2 - m.Width / 2, y));
+            var when = new DateTime(t * TimeSpan.TicksPerSecond);
+            if (when > end) break;
+            double x = plot.Left + (when - start).TotalSeconds / span * plot.Width;
+            ctx.DrawLine(TickPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
+            var lbl = Text(when.ToString(fmt, CultureInfo.InvariantCulture), 10, AxisBrush);
+            double lx = x - lbl.Width / 2;
+            if (lx < plot.Left - 4 || lx + lbl.Width > plot.Right - rightReserve) continue;
+            ctx.DrawText(lbl, new Point(lx, y));
+        }
+    }
+
+    private static readonly IBrush PreBrush = new SolidColorBrush(Color.Parse("#000000"), 0.28);
+    private static readonly IPen StepPen = new Pen(new SolidColorBrush(Color.Parse("#7b8494"), 0.7), 1, new DashStyle(new double[] { 4, 3 }, 0));
+
+    /// <summary>Shades the time before the test and marks where each step of a complete check begins.</summary>
+    private void DrawSteps(DrawingContext ctx, Rect plot, DateTime start, double span)
+    {
+        double X(DateTime t) => plot.Left + (t - start).TotalSeconds / span * plot.Width;
+        double xs = Math.Clamp(X(_ctx!.TestStart), plot.Left, plot.Right);
+        if (xs > plot.Left + 1)
+        {
+            ctx.DrawRectangle(PreBrush, null, new Rect(plot.Left, plot.Top, xs - plot.Left, plot.Height));
+            var pre = Text("vor Start", 9.5, AxisBrush);
+            if (xs - plot.Left > pre.Width + 6) ctx.DrawText(pre, new Point(plot.Left + 3, plot.Top + 2));
+        }
+        double lastLabel = double.MinValue;
+        foreach (var (time, label, _) in _ctx.Steps)
+        {
+            double x = X(time);
+            if (x < plot.Left || x > plot.Right) continue;
+            ctx.DrawLine(StepPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
+            var t = Text(label, 9.5, TitleBrush, FontWeight.SemiBold);
+            if (x - lastLabel < t.Width + 6) continue;
+            ctx.DrawText(t, new Point(x + 3, plot.Top + 2));
+            lastLabel = x;
         }
     }
 
