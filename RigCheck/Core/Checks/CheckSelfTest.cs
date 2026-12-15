@@ -1,3 +1,4 @@
+using RigCheck.Core.Hardware;
 using RigCheck.Core.Sensors;
 using RigCheck.Core.Tests;
 
@@ -210,6 +211,41 @@ public static class CheckSelfTest
             Expect(full.Contains(">Protokoll</h2>") && full.Contains(">System</h2>"), "voller Bericht enthält System und Protokoll");
             Expect(!part.Contains(">Protokoll</h2>") && !part.Contains(">System</h2>") && !part.Contains("Sensorwerte während"), "abgewählte Abschnitte fehlen");
             Expect(part.Contains("Testübersicht") && part.Contains("Bewertung"), "übrige Abschnitte bleiben");
+        }
+
+        Console.WriteLine("\n[9] v5: Vorher/Nachher und Teileliste");
+        {
+            var before = new RunSummary
+            {
+                Id = "vorher", PcId = MachineId.Value, Title = "Komplettcheck", CompleteCheck = true, Start = DateTime.Today.AddDays(-1).AddHours(10), End = DateTime.Today.AddDays(-1).AddHours(13),
+                Verdict = "yellow", Customer = "Kunde Test",
+                Metrics = { ["cpu.temp.max"] = 95, ["cpu.temp.avg"] = 91, ["cpu.clock.avg"] = 4800, ["cpu.throttle"] = 64, ["bench.cb.multi"] = 1980, ["gpu.temp.max"] = 84, ["errors"] = 0 },
+                Steps = { new StepSummary { Name = "CPU – Vollast", Result = "bestanden", CpuTempMax = 95 }, new StepSummary { Name = "Arbeitsspeicher", Result = "bestanden", CpuTempMax = 60 } },
+            };
+            var after = new RunSummary
+            {
+                Id = "nachher", PcId = MachineId.Value, Title = "Komplettcheck", CompleteCheck = true, Start = DateTime.Today.AddHours(10), End = DateTime.Today.AddHours(13), Verdict = "green",
+                Metrics = { ["cpu.temp.max"] = 81, ["cpu.temp.avg"] = 77, ["cpu.clock.avg"] = 5150, ["cpu.throttle"] = 0, ["bench.cb.multi"] = 2160, ["gpu.temp.max"] = 84, ["errors"] = 0 },
+                Steps = { new StepSummary { Name = "CPU – Vollast", Result = "bestanden", CpuTempMax = 81 }, new StepSummary { Name = "Arbeitsspeicher", Result = "bestanden", CpuTempMax = 58 } },
+            };
+            var html = Report.CompareSection(before, after);
+            string text = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", " "));
+            Expect(text.Contains("−14 °C ✓"), "CPU-Temperatur 95 → 81 °C: „−14 °C ✓“ (grün)");
+            Expect(text.Contains("+7 % ✓"), "CPU-Takt 4800 → 5150 MHz: „+7 % ✓“");
+            Expect(text.Contains("+9 % ✓"), "Cinebench 1980 → 2160: „+9 % ✓“");
+            Expect(text.Contains("−64 Prozentpunkte ✓"), "Thermal Throttling 64 % → 0 %");
+            Expect(System.Text.RegularExpressions.Regex.IsMatch(text, @"GPU-Temperatur max\.\s+84 °C\s+84 °C\s+gleich"), "GPU-Temperatur gleich → „gleich“");
+            Expect(html.Contains("#1f9d55") && !html.Contains("color:#d64545"), "nur Verbesserungen grün, nichts rot");
+            Expect(text.Contains("95 °C → 81 °C"), "Testschritte vorher → nachher");
+
+            RunArchive.Save(before);
+            var found = RunArchive.ForThisPc("nachher").Any(x => x.Id == "vorher");
+            Expect(found, "gespeicherter Test wird für den Vergleich gefunden");
+            foreach (var file in Directory.GetFiles(RunArchive.Folder, "*_vorher.json")) File.Delete(file);
+
+            Expect(Inventory.BoardPartner(@"PCI\VEN_10DE&DEV_2C02&SUBSYS_89D41043&REV_A1\4&1") == "ASUS", "Grafikkarten-Hersteller aus der PCI-ID: ASUS");
+            Expect(Inventory.BoardPartner(@"PCI\VEN_1002&DEV_744C&SUBSYS_E4711DA2&REV_C8") == "Sapphire", "… Sapphire");
+            Expect(Inventory.Clean("To be filled by O.E.M.") == null && Inventory.Clean("00000000") == null && Inventory.Clean(" S7KHNJ0X123 ") == "S7KHNJ0X123", "Platzhalter-Seriennummern werden ausgeblendet");
         }
 
         Console.WriteLine(_fail == 0 ? "\nAlle Prüfungen bestanden." : $"\n{_fail} Prüfung(en) fehlgeschlagen.");

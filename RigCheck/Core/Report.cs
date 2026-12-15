@@ -29,6 +29,8 @@ public static class Report
     {
         ("assessment", "Bewertung", "Handlungsbedarf, Hinweise und was in Ordnung ist"),
         ("system", "System", "Prozessor, Arbeitsspeicher, Grafikkarte, Mainboard, Windows"),
+        ("compare", "Vorher / Nachher", "Vergleich mit einem früheren Test dieses PCs (oben auswählen)"),
+        ("inventory", "Teileliste mit Seriennummern", "Mainboard, BIOS, RAM, Grafikkarte, Laufwerke, Netzwerk, Monitore"),
         ("drives", "Laufwerke", "SMART-Zustand, Lebensdauer, Temperaturen"),
         ("overview", "Testübersicht", "Tabelle aller Tests mit Ergebnis und Höchstwerten"),
         ("details", "Details je Test", "Einstellungen und Messwerte jedes Tests"),
@@ -41,7 +43,7 @@ public static class Report
     };
 
     /// <summary>Saves the report as PDF (and HTML if requested or if the PDF could not be created).</summary>
-    public static SaveResult Save(TestRun run, SensorHub hub, string customer, string notes, string technician, string? folder = null, bool keepHtml = false, ICollection<string>? excluded = null)
+    public static SaveResult Save(TestRun run, SensorHub hub, string customer, string notes, string technician, string? folder = null, bool keepHtml = false, ICollection<string>? excluded = null, RunSummary? compare = null)
     {
         folder = string.IsNullOrWhiteSpace(folder) ? DefaultFolder : folder;
         Directory.CreateDirectory(folder);
@@ -50,7 +52,7 @@ public static class Report
         string baseName = $"{run.StartTime:yyyy-MM-dd HH-mm} RigCheck {(run.IsCompleteCheck ? "Komplettcheck" : run.Title)}{(safe.Length > 0 ? " - " + safe : "")}";
         foreach (var c in Path.GetInvalidFileNameChars()) baseName = baseName.Replace(c, '_');
 
-        string html = Build(run, hub, customer ?? "", notes ?? "", technician ?? "", excluded);
+        string html = Build(run, hub, customer ?? "", notes ?? "", technician ?? "", excluded, compare);
         string htmlPath = Path.Combine(folder, baseName + ".html");
         string pdfPath = Path.Combine(folder, baseName + ".pdf");
 
@@ -154,7 +156,7 @@ public static class Report
         _ => "#8a8f98",
     };
 
-    public static string Build(TestRun run, SensorHub hub, string customer, string notes, string technician, ICollection<string>? excluded = null)
+    public static string Build(TestRun run, SensorHub hub, string customer, string notes, string technician, ICollection<string>? excluded = null, RunSummary? compare = null)
     {
         bool Has(string key) => excluded == null || !excluded.Contains(key);
         var (totalRam, _) = SystemInfo.Memory();
@@ -226,6 +228,9 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         foreach (var (v, l) in tiles) sb.Append($"<div class=\"tile\"><b>{E(v)}</b><span>{E(l)}</span></div>");
         sb.Append("</div>");
 
+        // ---- before / after ----
+        if (compare != null && Has("compare")) sb.Append(CompareSection(compare, RunSummary.From(run, hub)));
+
         // ---- assessment ----
         if (run.Findings.Count > 0 && Has("assessment"))
         {
@@ -288,6 +293,19 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         }.Where(x => x != null));
         sb.Append($"<tr><td class=k>Betriebssystem</td><td>{E(SystemInfo.OsName)}{(winExtra.Length > 0 ? " · " + E(winExtra) : "")}</td></tr>");
         sb.Append("</table>");
+        }
+
+        // ---- parts list ----
+        if (Has("inventory"))
+        {
+            var inv = Inventory.Collect();
+            if (inv.Count > 0)
+            {
+                sb.Append("<h2>Teileliste mit Seriennummern</h2><table><tr><th>Komponente</th><th>Hersteller / Modell</th><th>Seriennummer</th><th>Details</th></tr>");
+                foreach (var i in inv)
+                    sb.Append($"<tr><td>{E(i.Kind)}</td><td>{E(i.Model)}</td><td style=\"font-family:Consolas,monospace\">{E(i.Serial ?? "–")}</td><td style=\"color:#6b7280\">{E(i.Details)}</td></tr>");
+                sb.Append("</table><p style=\"color:#6b7280;font-size:11px\">Prozessor, Netzteil, Gehäuse und Kühler haben keine per Software lesbare Seriennummer.</p>");
+            }
         }
 
         // ---- drives ----
@@ -412,6 +430,71 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         }
         sb.Append($"<div class=\"foot\">Erstellt mit RigCheck {typeof(Report).Assembly.GetName().Version?.ToString(3)} am {DateTime.Now:dd.MM.yyyy HH:mm} Uhr</div>");
         sb.Append("</body></html>");
+        return sb.ToString();
+    }
+
+    /// <summary>"Vorher / Nachher": the key figures of an earlier run of this PC next to this run.</summary>
+    public static string CompareSection(RunSummary before, RunSummary after)
+    {
+        var sb = new StringBuilder();
+        sb.Append("<h2>Vorher / Nachher</h2>");
+        sb.Append($"<p style=\"margin:0 0 8px\"><b>Vorher:</b> {E(before.Label)}<br><b>Nachher:</b> {E(after.Start.ToString("dd.MM.yyyy HH:mm"))} · {E(after.CompleteCheck ? "Komplettcheck" : after.Title)} · {E(after.VerdictShort)}</p>");
+        var rows = new List<(string label, string b, string a, string change, string color, double weight)>();
+        foreach (var (key, label, unit, fmt, higher) in RunSummary.Definitions)
+        {
+            bool hb = before.Metrics.TryGetValue(key, out var vb), ha = after.Metrics.TryGetValue(key, out var va);
+            if (!hb && !ha) continue;
+            if ((key is "errors" or "whea") && vb == 0 && va == 0 && hb && ha) { rows.Add((label, "0", "0", "gleich", "#6b7280", 0)); continue; }
+            string F(bool has, double v) => has ? $"{N(v, fmt)} {unit}".Trim() : "–";
+            string change = "", color = "#6b7280";
+            double weight = 0;
+            if (hb && ha)
+            {
+                double diff = va - vb;
+                bool percent = unit is "MHz" or "Punkte" or "GFLOPS" or "FPS" or "MB/s" or "W";
+                double rel = vb != 0 ? diff / Math.Abs(vb) : 0;
+                bool same = percent ? Math.Abs(rel) < 0.01 : Math.Abs(diff) < 1;
+                change = same ? "gleich" : percent ? $"{(rel > 0 ? "+" : "−")}{N(Math.Abs(rel) * 100, "0")} %" : $"{(diff > 0 ? "+" : "−")}{N(Math.Abs(diff), fmt)} {(unit == "% der Lastzeit" ? "Prozentpunkte" : unit)}".Trim();
+                if (!same && higher != null)
+                {
+                    bool better = higher.Value ? diff > 0 : diff < 0;
+                    color = better ? "#1f9d55" : "#d64545";
+                    change += better ? " ✓" : "";
+                    weight = (better ? 1 : -1) * (percent ? Math.Abs(rel) * 100 : Math.Abs(diff));
+                }
+            }
+            rows.Add((label, F(hb, vb), F(ha, va), change, color, weight));
+        }
+        // the biggest improvements as tiles
+        var best = rows.Where(r => r.weight > 0).OrderByDescending(r => r.weight).Take(3).ToList();
+        if (best.Count > 0)
+        {
+            sb.Append("<div class=\"tiles\">");
+            foreach (var r in best) sb.Append($"<div class=\"tile\"><b style=\"color:#1f9d55\">{E(r.change.Replace(" ✓", ""))}</b><span>{E(r.label)}</span></div>");
+            sb.Append("</div>");
+        }
+        sb.Append("<table><tr><th>Messwert</th><th class=n>Vorher</th><th class=n>Nachher</th><th class=n>Änderung</th></tr>");
+        foreach (var r in rows)
+            sb.Append($"<tr><td>{E(r.label)}</td><td class=n>{E(r.b)}</td><td class=n>{E(r.a)}</td><td class=n style=\"color:{r.color};font-weight:600\">{E(r.change)}</td></tr>");
+        sb.Append("</table>");
+
+        // results of the steps that both runs contain
+        var common = after.Steps.Where(a => before.Steps.Any(b => b.Name == a.Name) && a.Result != "übersprungen").ToList();
+        if (common.Count > 1)
+        {
+            sb.Append("<table style=\"margin-top:8px\"><tr><th>Test</th><th>Vorher</th><th>Nachher</th><th class=n>CPU max vorher → nachher</th><th class=n>GPU max vorher → nachher</th></tr>");
+            foreach (var a in common)
+            {
+                var b = before.Steps.First(x => x.Name == a.Name);
+                string T(double? v) => v is double d ? $"{N(d, "0")} °C" : "–";
+                sb.Append($"<tr><td>{E(a.Name)}</td><td>{E(b.Result)}</td><td>{E(a.Result)}</td><td class=n>{T(b.CpuTempMax)} → {T(a.CpuTempMax)}</td><td class=n>{T(b.GpuTempMax)} → {T(a.GpuTempMax)}</td></tr>");
+            }
+            sb.Append("</table>");
+        }
+        if (before.CompleteCheck != after.CompleteCheck || (!after.CompleteCheck && before.Title != after.Title))
+            sb.Append("<p style=\"color:#6b7280;font-size:11px\">Hinweis: Vorher und nachher wurden unterschiedliche Tests durchgeführt – direkt vergleichbar sind nur die Werte, die in beiden vorkommen.</p>");
+        else
+            sb.Append("<p style=\"color:#6b7280;font-size:11px\">Grün = verbessert, rot = verschlechtert. Temperaturen hängen auch von der Raumtemperatur ab (±2–3 °C sind normal).</p>");
         return sb.ToString();
     }
 

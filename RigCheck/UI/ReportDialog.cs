@@ -8,6 +8,9 @@ using RigCheck.Core;
 
 namespace RigCheck.UI;
 
+/// <summary>What the user chose: sections switched off and the earlier run to compare with (or null).</summary>
+public sealed record ReportChoice(HashSet<string> Excluded, RunSummary? Compare);
+
 /// <summary>
 /// "PDF-Bericht – Inhalt wählen": the user picks the sections of the report, can look at a preview in the
 /// browser and then creates the PDF. Returns the excluded section keys, or null if cancelled.
@@ -15,15 +18,18 @@ namespace RigCheck.UI;
 public sealed class ReportDialog : Window
 {
     private readonly Dictionary<string, CheckBox> _boxes = new();
-    private readonly Func<HashSet<string>, string>? _buildHtml;
+    private readonly Func<ReportChoice, string>? _buildHtml;
+    private readonly ComboBox _compare;
+    private readonly List<RunSummary> _earlier;
     private readonly TextBlock _info = new() { FontSize = 11.5, Foreground = Palette.Muted, TextWrapping = TextWrapping.Wrap };
 
     /// <summary>Sections a customer usually needs (button "Nur das Wichtigste").</summary>
-    private static readonly string[] Essentials = { "assessment", "system", "drives", "overview", "perf", "charts" };
+    private static readonly string[] Essentials = { "assessment", "compare", "inventory", "system", "drives", "overview", "perf", "charts" };
 
-    public ReportDialog(ICollection<string> excluded, Func<HashSet<string>, string>? buildHtml)
+    public ReportDialog(ICollection<string> excluded, Func<ReportChoice, string>? buildHtml, List<RunSummary> earlier, string? preselectId = null)
     {
         _buildHtml = buildHtml;
+        _earlier = earlier;
         Title = "PDF-Bericht – Inhalt wählen";
         Width = 560;
         SizeToContent = SizeToContent.Height;
@@ -70,11 +76,30 @@ public sealed class ReportDialog : Window
             },
         };
 
+        // before / after: earlier runs of this PC
+        _compare = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 12.5 };
+        _compare.Items.Add("Kein Vergleich");
+        foreach (var e in earlier) _compare.Items.Add("Vorher: " + e.Label);
+        _compare.SelectedIndex = preselectId != null && earlier.FindIndex(e => e.Id == preselectId) is int pi and >= 0 ? pi + 1 : 0;
+        var compareBox = new StackPanel
+        {
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock { Text = "Vorher / Nachher – vergleichen mit einem früheren Test dieses PCs:", FontSize = 12.5, FontWeight = FontWeight.SemiBold, Foreground = Palette.Text },
+                earlier.Count > 0 ? _compare : new TextBlock
+                {
+                    Text = "Noch kein früherer Test dieses PCs gespeichert (ab Version 5 wird jeder Test für den Vergleich aufbewahrt).",
+                    FontSize = 11.5, Foreground = Palette.Muted, TextWrapping = TextWrapping.Wrap,
+                },
+            },
+        };
+
         var preview = Btn("Vorschau im Browser", Preview);
         preview.IsEnabled = buildHtml != null;
         var bottom = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 8 };
         var cancel = Btn("Abbrechen", () => Close(null));
-        var create = Btn("PDF erstellen", () => Close(Excluded()), primary: true);
+        var create = Btn("PDF erstellen", () => Close(Choice()), primary: true);
         bottom.Children.Add(preview);
         Grid.SetColumn(cancel, 2); bottom.Children.Add(cancel);
         Grid.SetColumn(create, 3); bottom.Children.Add(create);
@@ -94,8 +119,13 @@ public sealed class ReportDialog : Window
                                "Die Auswahl wird gespeichert und auch für den automatischen Bericht nach Testende verwendet.",
                         FontSize = 12, Foreground = Palette.Muted, TextWrapping = TextWrapping.Wrap,
                     },
+                    compareBox,
                     quick,
-                    new Border { Background = Palette.Card, BorderBrush = Palette.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8), Child = list },
+                    new Border
+                    {
+                        Background = Palette.Card, BorderBrush = Palette.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8),
+                        Child = new ScrollViewer { Content = list, MaxHeight = 430 },
+                    },
                     _info,
                     bottom,
                 },
@@ -110,13 +140,15 @@ public sealed class ReportDialog : Window
 
     public HashSet<string> Excluded() => _boxes.Where(b => b.Value.IsChecked != true).Select(b => b.Key).ToHashSet();
 
+    public ReportChoice Choice() => new(Excluded(), _compare.SelectedIndex > 0 ? _earlier[_compare.SelectedIndex - 1] : null);
+
     private void Preview()
     {
         if (_buildHtml == null) return;
         try
         {
             string path = Path.Combine(Path.GetTempPath(), "RigCheck-Berichtsvorschau.html");
-            File.WriteAllText(path, _buildHtml(Excluded()), Encoding.UTF8);
+            File.WriteAllText(path, _buildHtml(Choice()), Encoding.UTF8);
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
             _info.Text = "Vorschau im Browser geöffnet – Auswahl ändern und erneut auf „Vorschau“ klicken, bis es passt.";
         }

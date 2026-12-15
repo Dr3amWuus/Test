@@ -39,8 +39,10 @@ jobs:
       - name: System check on the CI machine (WMI / event log / PCIe / SMART)
         shell: pwsh
         run: |
-          & dotnet selftest/RigCheck.dll --selftest --syscheck
+          $out = & dotnet selftest/RigCheck.dll --selftest --syscheck | Out-String
+          Write-Output $out
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($out -notmatch "Teileliste \(([1-9]\d*)\)" -or $out -notmatch "Mainboard") { Write-Error "Parts list (inventory) empty"; exit 1 }
 
       - name: GPU self test (compute / VRAM / 3D on the software renderer)
         shell: pwsh
@@ -85,8 +87,12 @@ jobs:
         shell: pwsh
         run: |
           $env:RIGCHECK_ALLOW_WARP = '1'
-          & dotnet selftest/RigCheck.dll --selftest --complete --step-seconds 10 --report
+          $out = & dotnet selftest/RigCheck.dll --selftest --complete --step-seconds 10 --report --compare-last | Out-String
+          Write-Output $out
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($out -notmatch "Vergleich mit: \d") { Write-Error "No earlier run found for the before/after comparison"; exit 1 }
+          $html = Get-Content (Get-ChildItem "$env:TEMP/rigcheck-reports/*.html" | Select-Object -First 1) -Raw
+          if ($html -notmatch "Vorher / Nachher" -or $html -notmatch "Teileliste mit Seriennummern") { Write-Error "Report misses before/after or parts list"; exit 1 }
           New-Item -ItemType Directory -Force -Path sample-report | Out-Null
           Copy-Item "$env:TEMP/rigcheck-reports/*" sample-report/
           if (-not (Get-ChildItem sample-report/*.pdf)) { Write-Error "No PDF created"; exit 1 }

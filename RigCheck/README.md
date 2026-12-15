@@ -74,6 +74,16 @@ Der Höchstwert im sichtbaren Bereich ist immer markiert. Klick = Diagramm groß
 „PDF-Bericht erstellen …“ öffnet die Auswahl der Abschnitte (z. B. ohne Fehlerliste oder Protokoll) mit Vorschau im Browser.
 Die Auswahl wird gespeichert und gilt auch für den automatischen Bericht nach Testende.
 
+## Vorher / Nachher
+
+Jeder Test wird mit seinen Kennwerten gespeichert (Ordner „Verlauf“ bei den RigCheck-Daten). Beim Erstellen des PDF-Berichts
+„Vorher: …“ wählen – der Bericht zeigt dann z. B. „CPU-Temperatur −14 °C, Takt +7 %, Cinebench +9 %“.
+
+## Teileliste mit Seriennummern
+
+Unter „System & Prüfung“ und im Bericht: Mainboard, BIOS, RAM, Grafikkarte, Laufwerke, Netzwerk, Monitore mit Seriennummern –
+kopierbar für Excel/Rechnung oder als CSV.
+
 ## Einzeltests
 
 | Test | Was wird geprüft | Findet |

@@ -1308,6 +1308,72 @@ public sealed class MainWindow : Window
 
     // =====================================================================  system check page
 
+    /// <summary>Parts list with serial numbers (also in the report), copy for the invoice / save as CSV.</summary>
+    private Control BuildInventoryCard()
+    {
+        var table = new Grid { ColumnDefinitions = new ColumnDefinitions("130,2*,1.3*,1.6*"), RowSpacing = 5, ColumnSpacing = 12, Margin = new Thickness(0, 10, 0, 0) };
+        var info = Label("Wird gelesen …", 12);
+        var copy = new Button { Content = "Kopieren (für Excel / Rechnung)", Padding = new Thickness(12, 4) };
+        var save = new Button { Content = "Als CSV speichern", Padding = new Thickness(12, 4) };
+        List<InventoryItem> items = new();
+        copy.Click += async (_, _) =>
+        {
+            if (Clipboard is { } cb) { await cb.SetTextAsync(Inventory.AsText(items)); info.Text = "Teileliste in die Zwischenablage kopiert."; }
+        };
+        save.Click += (_, _) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(_cfg.ReportFolder);
+                string name = $"{DateTime.Now:yyyy-MM-dd HH-mm} Teileliste {Environment.MachineName}" + (string.IsNullOrWhiteSpace(_customer.Text) ? "" : " - " + _customer.Text.Trim());
+                foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+                string path = Path.Combine(_cfg.ReportFolder, name + ".csv");
+                File.WriteAllText(path, Inventory.AsText(items).Replace("\t", ";"), new System.Text.UTF8Encoding(true));
+                info.Text = "Gespeichert: " + path;
+            }
+            catch (Exception ex) { info.Text = "Konnte nicht gespeichert werden: " + ex.Message; }
+        };
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        head.Children.Add(new StackPanel
+        {
+            Children =
+            {
+                Label("Teileliste mit Seriennummern", 20, Palette.Text, FontWeight.SemiBold),
+                Label("Für Garantie, Rechnung und Dokumentation – steht auch im PDF-Bericht. Prozessor, Netzteil, Gehäuse und Kühler haben keine per Software lesbare Seriennummer.", 12.5),
+                info,
+            },
+        });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Top, Children = { copy, save } };
+        Grid.SetColumn(buttons, 1);
+        head.Children.Add(buttons);
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            await Task.Delay(1500);
+            items = await Task.Run(() => Inventory.Collect());
+            int r = 0;
+            void Cell(string text, int col, IBrush brush, FontWeight w = FontWeight.Normal)
+            {
+                var t = new TextBlock { Text = text, FontSize = 12.5, Foreground = brush, FontWeight = w, TextWrapping = TextWrapping.Wrap };
+                Grid.SetRow(t, r); Grid.SetColumn(t, col);
+                table.Children.Add(t);
+            }
+            foreach (var h in new[] { "Komponente", "Hersteller / Modell", "Seriennummer", "Details" }) Cell(h, Array.IndexOf(new[] { "Komponente", "Hersteller / Modell", "Seriennummer", "Details" }, h), Palette.Muted, FontWeight.SemiBold);
+            table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            foreach (var i in items)
+            {
+                r++;
+                table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                Cell(i.Kind, 0, Palette.Muted);
+                Cell(i.Model, 1, Palette.Text, FontWeight.SemiBold);
+                Cell(i.Serial ?? "–", 2, i.Serial != null ? Palette.Text : Palette.Muted);
+                Cell(i.Details, 3, Palette.Muted);
+            }
+            info.Text = $"{items.Count} Teile erkannt.";
+        });
+        return new StackPanel { Children = { head, table } };
+    }
+
     private Control BuildSystemPage(Control sysPanel)
     {
         _checkList = new StackPanel { Spacing = 4, Margin = new Thickness(0, 10, 0, 0) };
@@ -1330,7 +1396,7 @@ public sealed class MainWindow : Window
         var page = new StackPanel
         {
             Spacing = 14,
-            Children = { Card(sysPanel, new Thickness(20, 16)), Card(new StackPanel { Children = { head, _checkList } }, new Thickness(20, 16)) },
+            Children = { Card(sysPanel, new Thickness(20, 16)), Card(new StackPanel { Children = { head, _checkList } }, new Thickness(20, 16)), Card(BuildInventoryCard(), new Thickness(20, 16)) },
         };
         Dispatcher.UIThread.Post(async () => { await Task.Delay(2500); await RunSystemCheckAsync(); });
         return new ScrollViewer { Content = page };
@@ -1403,6 +1469,13 @@ public sealed class MainWindow : Window
         if (lines.Count > 0) _benchResult.Text = string.Join("\n", lines);
         UpdateControls();
         bool anyRan = run.Sessions.Any(s => s.Result != SessionResult.Crashed);
+        // keep the key figures for a later before/after comparison
+        if (anyRan)
+        {
+            run.Customer = string.IsNullOrWhiteSpace(run.Customer) ? _customer.Text : run.Customer;
+            var summary = RunSummary.From(run, _hub);
+            _ = Task.Run(() => RunArchive.Save(summary));
+        }
         if (_autoReport.IsChecked == true && anyRan) await CreateReportAsync(open: false);
     }
 
@@ -1413,22 +1486,22 @@ public sealed class MainWindow : Window
         if (run == null) { _reportInfo.Text = "Bitte zuerst einen Test durchführen."; return; }
         if (run.IsRunning) { _reportInfo.Text = "Der Bericht wird nach Testende erstellt."; return; }
         var dlg = CreateReportDialog();
-        var excluded = await dlg.ShowDialog<HashSet<string>?>(this);
-        if (excluded == null) return;
-        _cfg.ReportExcluded = excluded.ToList();
+        var choice = await dlg.ShowDialog<ReportChoice?>(this);
+        if (choice == null) return;
+        _cfg.ReportExcluded = choice.Excluded.ToList();
         _cfg.Save();
-        await CreateReportAsync(open: true);
+        await CreateReportAsync(open: true, choice.Compare);
     }
 
-    public ReportDialog CreateReportDialog()
+    public ReportDialog CreateReportDialog(string? compareWith = null)
     {
         var run = _run;
         string customer = _customer.Text ?? "", notes = _notes.Text ?? "", tech = _technician.Text ?? "";
-        Func<HashSet<string>, string>? html = run == null ? null : ex => Report.Build(run, _hub, customer, notes, tech, ex);
-        return new ReportDialog(_cfg.ReportExcluded, html);
+        Func<ReportChoice, string>? html = run == null ? null : c => Report.Build(run, _hub, customer, notes, tech, c.Excluded, c.Compare);
+        return new ReportDialog(_cfg.ReportExcluded, html, RunArchive.ForThisPc(run?.Id), compareWith);
     }
 
-    private async Task CreateReportAsync(bool open)
+    private async Task CreateReportAsync(bool open, RunSummary? compare = null)
     {
         var run = _run;
         if (run == null) { _reportInfo.Text = "Bitte zuerst einen Test durchführen."; return; }
@@ -1439,7 +1512,7 @@ public sealed class MainWindow : Window
         try
         {
             var excluded = _cfg.ReportExcluded.ToHashSet();
-            var res = await Task.Run(() => Report.Save(run, _hub, customer, notes, tech, _cfg.ReportFolder, _cfg.KeepHtml, excluded));
+            var res = await Task.Run(() => Report.Save(run, _hub, customer, notes, tech, _cfg.ReportFolder, _cfg.KeepHtml, excluded, compare));
             _reportInfo.Text = res.PdfPath != null ? "PDF gespeichert: " + res.PdfPath : $"{res.Problem}\n{res.HtmlPath}";
             _reportInfo.Foreground = res.PdfPath != null ? Palette.Green : Palette.Orange;
             if (open) Open(res.PdfPath ?? res.HtmlPath!);

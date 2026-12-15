@@ -59,6 +59,9 @@ public static class Program
             hub.SampleOnce();
             var chk = RigCheck.Core.Checks.SystemCheck.Run(hub.Latest);
             foreach (var f in chk.Findings()) Console.WriteLine($"  [{f.Severity,-8}] {f.Category}: {f.Title}{(f.Detail != null ? " – " + f.Detail : "")}");
+            var inv = RigCheck.Core.Hardware.Inventory.Collect();
+            Console.WriteLine($"\nTeileliste ({inv.Count}):");
+            foreach (var i in inv) Console.WriteLine($"  {i.Kind,-16} {i.Model}  |  SN: {i.Serial ?? "–"}  |  {i.Details}");
             return 0;
         }
         double stepSec = double.TryParse(Arg("--step-seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ss) ? ss : 6;
@@ -132,9 +135,14 @@ public static class Program
             foreach (var l in run.DrainLog()) Console.WriteLine("   " + l);
             Console.WriteLine($"==> {run.Title}: {run.Result} {run.ResultText}");
             Console.WriteLine($"    Ampel: {run.Verdict} – {run.VerdictText}\n");
+            run.Customer = "Max Mustermann - Auftrag 4711";
+            // --compare-last: before/after with the previous run of this PC (the run is archived like in the app)
+            RunSummary? before = args.Contains("--compare-last") ? RunArchive.ForThisPc(run.Id).FirstOrDefault() : null;
+            if (args.Contains("--compare-last")) Console.WriteLine($"    Vergleich mit: {before?.Label ?? "(kein früherer Test)"}");
+            RunArchive.Save(RunSummary.From(run, hub));
             if (args.Contains("--report"))
             {
-                var r = Report.Save(run, hub, "Max Mustermann - Auftrag 4711", "Testlauf", "PC-Service Muster", Path.Combine(Path.GetTempPath(), "rigcheck-reports"), keepHtml: true);
+                var r = Report.Save(run, hub, "Max Mustermann - Auftrag 4711", "Testlauf", "PC-Service Muster", Path.Combine(Path.GetTempPath(), "rigcheck-reports"), keepHtml: true, compare: before);
                 Console.WriteLine($"    PDF: {r.PdfPath}  HTML: {r.HtmlPath}  {r.Problem}");
                 if (hubClient != null && r.PdfPath != null)
                     Console.WriteLine("    Bericht an Hub gesendet: " + hubClient.UploadReportAsync(r.PdfPath, run.Id).GetAwaiter().GetResult());
