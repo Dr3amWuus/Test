@@ -98,7 +98,7 @@ public static class Inventory
             long cap = long.TryParse(Str(o, "Capacity"), out var c) ? c : 0;
             string type = Str(o, "SMBIOSMemoryType") switch { "26" => "DDR4 ", "34" => "DDR5 ", "24" => "DDR3 ", _ => "" };
             string speed = Str(o, "Speed") is { } sp ? $"{type}{sp} MT/s" : type.Trim();
-            list.Add(new("Arbeitsspeicher", $"{Str(o, "Manufacturer")} {Str(o, "PartNumber")} ({cap / 1073741824} GB)".Trim(), Str(o, "SerialNumber"),
+            list.Add(new("Arbeitsspeicher", string.Join(" ", new[] { Str(o, "Manufacturer"), Str(o, "PartNumber"), $"({cap / 1073741824} GB)" }.Where(x => x != null)), Str(o, "SerialNumber"),
                 string.Join(" · ", new[] { Str(o, "DeviceLocator"), speed }.Where(x => !string.IsNullOrEmpty(x)))));
         }
 
