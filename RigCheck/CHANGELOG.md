@@ -1,5 +1,17 @@
 # RigCheck – Änderungen
 
+## v5.0.0
+
+- **Fadenkreuz in den Diagrammen:** Maus über ein Diagramm halten zeigt eine Linie mit Uhrzeit und allen Werten zu diesem Zeitpunkt. Im Live-Modus bleibt das Diagramm dabei stehen („angehalten“). Der Höchstwert ist immer markiert („max 85 °C · 14:32:10“).
+- **Drosselung & Engpass:** neue Anzeige rechts mit Thermal Throttling von CPU und GPU und dem Engpass (GPU-Limit / CPU-Limit / kein Engpass) – live, z. B. während eines Spiels.
+  - CPU: Intel über den Abstand zu TjMax, AMD über die bekannte Temperaturgrenze des Modells (z. B. 7800X3D 89 °C, Ryzen 9000 95 °C).
+  - NVIDIA: Grund der Taktabsenkung direkt vom Treiber (nvidia-smi: Temperatur oder Power-Limit), sonst über Hotspot/Temperatur.
+  - Bericht: neuer Abschnitt „Drosselung & Engpass“ (gesamt und je Test), Befunde in der Bewertung.
+- **Komplettcheck:** Knöpfe „Alle auswählen“ und „Alle abwählen“.
+- **PDF-Bericht:** vor dem Erstellen auswählen, was in den Bericht kommt (Bewertung, System, Laufwerke, Testübersicht, Details, Drosselung, Diagramme, Sensortabelle, WHEA, Fehlerliste, Protokoll), mit Vorschau im Browser. Die Auswahl gilt auch für den automatischen Bericht.
+- **Fix GPU-Auslastung 0 %:** bei manchen Karten (z. B. RTX 50) liefert der Sensor „GPU Core“ immer 0 %; jetzt zählt die tatsächliche Auslastung (3D/Compute). Außerdem wird bei Ryzen mit integrierter Grafik immer die richtige Grafikkarte angezeigt.
+- Bericht: neues Diagramm „GPU-Auslastung“.
+
 ## v4.0.1
 
 - Cinebench: Punktzahl wird jetzt auch gelesen, wenn Cinebench sie direkt ins Konsolenfenster schreibt (vorher „fehlgeschlagen“, obwohl Cinebench getestet hatte).

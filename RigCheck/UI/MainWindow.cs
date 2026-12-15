@@ -59,6 +59,7 @@ public sealed class MainWindow : Window
     private ProgressBar _progress = null!;
     private TextBox _customer = null!, _notes = null!;
     private readonly Dictionary<string, TextBlock> _summary = new();
+    private TextBlock _perfCpu = null!, _perfGpu = null!, _perfBottleneck = null!;
     private Control _controlInputs = null!;
 
     // remote monitoring (RigCheck Hub)
@@ -396,6 +397,13 @@ public sealed class MainWindow : Window
 
     public void EnlargeChart(int index) => ToggleBigChart(_charts[index]);
 
+    /// <summary>Shows the crosshair of chart <paramref name="index"/> at a relative position (screenshots).</summary>
+    public void HoverChart(int index, double fx, double fy)
+    {
+        var c = _charts[index];
+        c.ShowCursorAt(new Point(fx * c.Bounds.Width, fy * c.Bounds.Height));
+    }
+
     /// <summary>Click on a chart: show it alone in the whole chart area; click again: back to all six.</summary>
     private void ToggleBigChart(LineChart c)
     {
@@ -667,6 +675,15 @@ public sealed class MainWindow : Window
         var top = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         top.Children.Add(Field("Umfang", _checkPreset, "Schnell ≈ 1 Std. · Standard ≈ 3 Std. · Gründlich ≈ 6 Std.", 190));
         if (SystemInfo.Gpus.Count > 1) top.Children.Add(Field("Grafikkarte", _checkGpu, null, 330));
+        var selectAll = new Button { Content = "Alle auswählen", Padding = new Thickness(10, 4), FontSize = 12 };
+        var selectNone = new Button { Content = "Alle abwählen", Padding = new Thickness(10, 4), FontSize = 12 };
+        selectAll.Click += (_, _) => SetAllChecks(true);
+        selectNone.Click += (_, _) => SetAllChecks(false);
+        top.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 18, 12), VerticalAlignment = VerticalAlignment.Bottom,
+            Children = { selectAll, selectNone },
+        });
         top.Children.Add(new StackPanel { Margin = new Thickness(0, 0, 0, 12), VerticalAlignment = VerticalAlignment.Bottom, Children = { _checkTotal } });
 
         var panel = new StackPanel
@@ -695,6 +712,15 @@ public sealed class MainWindow : Window
         _checkPresetUpdating = false;
         UpdateCheckTotal();
         return panel;
+    }
+
+    /// <summary>"Alle auswählen" / "Alle abwählen" in the complete check.</summary>
+    public void SetAllChecks(bool on)
+    {
+        _checkPresetUpdating = true;
+        foreach (var row in _checkRows) row.on.IsChecked = on;
+        _checkPresetUpdating = false;
+        CheckConfigChanged(false);
     }
 
     private void CheckConfigChanged(bool fromMinutes)
@@ -806,6 +832,23 @@ public sealed class MainWindow : Window
         if (_hub.Hint != null) sensorCard.Children.Add(Label(_hub.Hint, 11.5, Palette.Orange));
         s.Children.Add(Card(sensorCard));
 
+        // ---- throttling / bottleneck ----
+        var perf = new StackPanel { Spacing = 7 };
+        TextBlock PerfRow(string label)
+        {
+            var v = new TextBlock { Text = "–", FontSize = 12.5, Foreground = Palette.Text, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+            perf.Children.Add(new StackPanel { Spacing = 1, Children = { Label(label, 11.5, Palette.Muted), v } });
+            return v;
+        }
+        _perfCpu = PerfRow("CPU – Thermal Throttling");
+        _perfGpu = PerfRow("GPU – Thermal Throttling");
+        _perfBottleneck = PerfRow("Engpass (Bottleneck)");
+        var perfCard = new StackPanel { Spacing = 8, Children = { Label("DROSSELUNG & ENGPASS", 10.5, Palette.Muted, FontWeight.SemiBold), perf } };
+        ToolTip.SetTip(perfCard, "Thermal Throttling: die CPU/GPU senkt den Takt, weil sie ihre Temperaturgrenze erreicht.\n" +
+            "Engpass: GPU voll ausgelastet = GPU-Limit (normal). GPU deutlich unter Volllast, während ein CPU-Kern am Anschlag ist = CPU-Limit.\n" +
+            "Am aussagekräftigsten während eines Spiels oder eines GPU-Tests.");
+        s.Children.Add(Card(perfCard));
+
         // ---- report ----
         _customer = new TextBox { Watermark = "Kunde / Auftragsnummer", Background = Palette.Input };
         _notes = new TextBox { Watermark = "Notizen (optional)", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 60, Background = Palette.Input };
@@ -815,8 +858,9 @@ public sealed class MainWindow : Window
         _autoReport.IsCheckedChanged += (_, _) => { _cfg.AutoReport = _autoReport.IsChecked == true; _cfg.Save(); };
         _keepHtml = new CheckBox { Content = "Zusätzlich als HTML speichern", IsChecked = _cfg.KeepHtml };
         _keepHtml.IsCheckedChanged += (_, _) => { _cfg.KeepHtml = _keepHtml.IsChecked == true; _cfg.Save(); };
-        var reportBtn = new Button { Content = "PDF-Bericht erstellen & öffnen", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-        reportBtn.Click += async (_, _) => await CreateReportAsync(open: true);
+        var reportBtn = new Button { Content = "PDF-Bericht erstellen …", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        ToolTip.SetTip(reportBtn, "Inhalt auswählen, Vorschau ansehen und PDF erstellen");
+        reportBtn.Click += async (_, _) => await ReportDialogAsync();
         _folderText = Label(_cfg.ReportFolder, 11, Palette.Text);
         var changeFolder = new Button { Content = "Ändern …", Padding = new Thickness(10, 3) };
         changeFolder.Click += async (_, _) => await ChooseFolderAsync();
@@ -1352,6 +1396,28 @@ public sealed class MainWindow : Window
         if (_autoReport.IsChecked == true && anyRan) await CreateReportAsync(open: false);
     }
 
+    /// <summary>Opens "PDF-Bericht – Inhalt wählen" (sections, preview) and creates the PDF.</summary>
+    public async Task ReportDialogAsync()
+    {
+        var run = _run;
+        if (run == null) { _reportInfo.Text = "Bitte zuerst einen Test durchführen."; return; }
+        if (run.IsRunning) { _reportInfo.Text = "Der Bericht wird nach Testende erstellt."; return; }
+        var dlg = CreateReportDialog();
+        var excluded = await dlg.ShowDialog<HashSet<string>?>(this);
+        if (excluded == null) return;
+        _cfg.ReportExcluded = excluded.ToList();
+        _cfg.Save();
+        await CreateReportAsync(open: true);
+    }
+
+    public ReportDialog CreateReportDialog()
+    {
+        var run = _run;
+        string customer = _customer.Text ?? "", notes = _notes.Text ?? "", tech = _technician.Text ?? "";
+        Func<HashSet<string>, string>? html = run == null ? null : ex => Report.Build(run, _hub, customer, notes, tech, ex);
+        return new ReportDialog(_cfg.ReportExcluded, html);
+    }
+
     private async Task CreateReportAsync(bool open)
     {
         var run = _run;
@@ -1362,7 +1428,8 @@ public sealed class MainWindow : Window
         _cfg.Technician = tech; _cfg.Save();
         try
         {
-            var res = await Task.Run(() => Report.Save(run, _hub, customer, notes, tech, _cfg.ReportFolder, _cfg.KeepHtml));
+            var excluded = _cfg.ReportExcluded.ToHashSet();
+            var res = await Task.Run(() => Report.Save(run, _hub, customer, notes, tech, _cfg.ReportFolder, _cfg.KeepHtml, excluded));
             _reportInfo.Text = res.PdfPath != null ? "PDF gespeichert: " + res.PdfPath : $"{res.Problem}\n{res.HtmlPath}";
             _reportInfo.Foreground = res.PdfPath != null ? Palette.Green : Palette.Orange;
             if (open) Open(res.PdfPath ?? res.HtmlPath!);
@@ -1502,6 +1569,7 @@ public sealed class MainWindow : Window
         {
             var latest = _hub.Latest;
             if (latest != null) UpdateSummary(latest);
+            if (latest != null) UpdatePerf();
             if (_content.Content == _shell) UpdateCharts(run);
             if (_content.Content == _sensorsPage) _sensorTable.Update(_hub.Stats());
         }
@@ -1519,6 +1587,16 @@ public sealed class MainWindow : Window
         }
         box.Text = text;
         box.CaretIndex = text.Length;
+    }
+
+    private void UpdatePerf()
+    {
+        var st = Performance.Live(_hub.History(TimeSpan.FromSeconds(10)), SystemInfo.CpuName);
+        static IBrush Col(bool? bad) => bad == true ? Palette.Orange : bad == false ? Palette.Green : Palette.Text;
+        _perfCpu.Text = st.CpuText; _perfCpu.Foreground = Col(st.CpuThrottle);
+        _perfGpu.Text = st.GpuText; _perfGpu.Foreground = Col(st.GpuThrottle);
+        _perfBottleneck.Text = st.BottleneckText;
+        _perfBottleneck.Foreground = st.Bottleneck switch { Bottleneck.Cpu => Palette.Orange, Bottleneck.Gpu => Palette.Green, _ => Palette.Text };
     }
 
     private void UpdateSummary(SensorSnapshot s)

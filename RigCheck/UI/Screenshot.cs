@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using RigCheck.Core.Sensors;
@@ -61,8 +62,27 @@ public static class Screenshot
         Dispatcher.UIThread.RunJobs();
         w.Tick(force: true);
         Dispatcher.UIThread.RunJobs();
+        if (args.Contains("--select-none")) w.SetAllChecks(false);
+        if (Arg("--hover", "") is { Length: > 0 } hover)
+        {
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            var f = hover.Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            w.HoverChart(int.Parse(Arg("--hover-chart", "0")), f[0], f[1]);
+            Dispatcher.UIThread.RunJobs();
+        }
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-        using var frame = w.CaptureRenderedFrame();
+        Window shot = w;
+        if (args.Contains("--report-dialog"))
+        {
+            var dlg = w.CreateReportDialog();
+            dlg.Show();
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            shot = dlg;
+        }
+        using var frame = shot.CaptureRenderedFrame();
         frame?.Save(output);
         Console.WriteLine($"Saved {output}");
         if (args.Contains("--keep-running")) return 0;

@@ -3,6 +3,13 @@ using RigCheck.Core.Hardware;
 
 namespace RigCheck.Core.Sensors;
 
+public static class GpuNames
+{
+    /// <summary>"AMD Radeon(TM) Graphics", "AMD Radeon 780M Graphics", "Radeon Vega 8 Graphics" = integrated.</summary>
+    public static bool IsIntegrated(string name) =>
+        name.Contains("Graphics", StringComparison.OrdinalIgnoreCase) && !System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)\b(RX|Pro W|R9|R7)\s*\d");
+}
+
 /// <summary>Windows: reads all sensors through LibreHardwareMonitor (needs admin + PawnIO for CPU temps).</summary>
 public sealed class LhmSensorProvider : ISensorProvider
 {
@@ -28,6 +35,18 @@ public sealed class LhmSensorProvider : ISensorProvider
             Hint = "Für CPU-Temperatur/Leistung den kostenlosen Treiber „PawnIO“ installieren (pawnio.eu) und RigCheck neu starten. " +
                    "Tipp: Liegt die PawnIO-Setupdatei neben RigCheck.exe (z. B. auf dem USB-Stick), bietet RigCheck die Installation beim Start an.";
     }
+
+    /// <summary>
+    /// Order of the hardware: the dedicated graphics card must come first, otherwise the integrated graphics of
+    /// e.g. a Ryzen 7000/9000 (also "AMD") becomes the headline GPU and the charts show its 0 % load.
+    /// </summary>
+    private static int GpuRank(IHardware h) => h.HardwareType switch
+    {
+        HardwareType.GpuNvidia => 0,
+        HardwareType.GpuAmd => GpuNames.IsIntegrated(h.Name) ? 2 : 1,
+        HardwareType.GpuIntel => System.Text.RegularExpressions.Regex.IsMatch(h.Name, @"(?i)Arc\W*(\(TM\))?\s*[AB]\d{3}") ? 1 : 3,
+        _ => -1,
+    };
 
     private static HwKind KindOf(HardwareType t) => t switch
     {
@@ -60,7 +79,7 @@ public sealed class LhmSensorProvider : ISensorProvider
     {
         var snap = new SensorSnapshot();
         // Discrete GPUs first so that the headline GPU is the "real" one.
-        var hardware = _pc.Hardware.OrderBy(h => h.HardwareType == HardwareType.GpuIntel ? 1 : 0).ToList();
+        var hardware = _pc.Hardware.OrderBy(h => GpuRank(h)).ToList();
         foreach (var hw in hardware)
         {
             try { hw.Update(); } catch { continue; }
@@ -72,6 +91,12 @@ public sealed class LhmSensorProvider : ISensorProvider
             }
         }
         snap.FillHeadlines();
+        // NVIDIA: the driver says whether the card lowers its clock because of temperature or the power limit
+        if (hardware.Any(h => h.HardwareType == HardwareType.GpuNvidia))
+        {
+            NvidiaThrottle.Want(snap.GpuLoad >= 30);
+            if (NvidiaThrottle.Current is { } t) { snap.GpuThrottleThermal = t.thermal; snap.GpuThrottlePower = t.power; }
+        }
         return snap;
     }
 

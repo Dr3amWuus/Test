@@ -1,6 +1,6 @@
 # RigCheck – PC-Stabilitätstest
 
-Aktuelle Version: **4.0.0** – Änderungen siehe [CHANGELOG.md](CHANGELOG.md).
+Aktuelle Version: **5.0.0** – Änderungen siehe [CHANGELOG.md](CHANGELOG.md).
 
 Eigenes, kostenloses und werbefreies Stresstest-Tool für Windows-PCs, z. B. um Kunden-PCs nach Aufbau
 oder Reparatur durchzuchecken. **Kein Countdown, keine Zeitlimits, keine Werbung.**
@@ -57,6 +57,22 @@ Am Ende jedes Laufs bewertet RigCheck das Ergebnis selbst: **Grün** = in Ordnun
   - Grafiktreiber-Alter, Geräte ohne Treiber
   - Windows aktiviert, Secure Boot, TPM, BIOS-Alter, freier Speicher auf C:
 - **Laufwerke (SMART):** Zustand, Restlebensdauer, ersetzte/schwebende Sektoren, Temperatur, Betriebsstunden
+
+## Drosselung & Engpass
+
+Rechts in der Seitenleiste zeigt RigCheck live, ob CPU oder GPU wegen Temperatur drosseln (Thermal Throttling) und wo der Engpass liegt:
+GPU voll ausgelastet = **GPU-Limit** (Normalfall), GPU deutlich unter Volllast während ein CPU-Kern am Anschlag ist = **CPU-Limit**.
+Am aussagekräftigsten nebenher während eines Spiels. Im Bericht steht die Auswertung gesamt und je Test.
+
+## Diagramme
+
+Maus über ein Diagramm halten: Fadenkreuz mit Uhrzeit und allen Werten (Live-Diagramme bleiben dabei stehen).
+Der Höchstwert im sichtbaren Bereich ist immer markiert. Klick = Diagramm groß.
+
+## PDF-Bericht
+
+„PDF-Bericht erstellen …“ öffnet die Auswahl der Abschnitte (z. B. ohne Fehlerliste oder Protokoll) mit Vorschau im Browser.
+Die Auswahl wird gespeichert und gilt auch für den automatischen Bericht nach Testende.
 
 ## Einzeltests
 

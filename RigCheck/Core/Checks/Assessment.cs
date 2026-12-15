@@ -95,6 +95,13 @@ public static class Assessment
                 f.Add(new Finding(Severity.Ok, "Temperatur", $"GPU-Temperatur in Ordnung (max. {gt:0} °C{(hs is double h ? $", Hotspot {h:0} °C" : "")})"));
         }
 
+        // thermal throttling (temperature limit / NVIDIA driver flags) over the whole run
+        var perf = Performance.Summarize(all, Hardware.SystemInfo.CpuName);
+        int before = f.Count;
+        f.AddRange(Performance.Findings(perf, Hardware.SystemInfo.CpuName));
+        bool cpuThrottleReported = f.Skip(before).Any(x => x.Severity != Severity.Ok && x.Title.StartsWith("CPU"));
+        bool gpuThrottleReported = f.Skip(before).Any(x => x.Severity != Severity.Ok && x.Title.StartsWith("Grafikkarte"));
+
         foreach (var step in run.Steps.Where(s => s.Session != null))
         {
             var s = step.Session!;
@@ -112,7 +119,7 @@ public static class Assessment
             var early = h.Where(x => (x.Time - t0).TotalSeconds is >= 15 and <= 75).ToArray();
             var late = h.Skip((int)(h.Length * 0.65)).ToArray();
 
-            if (cpuLoad && Avg(early.Where(x => !(x.CpuLoad < 85)).Select(x => x.CpuClock)) is double c1 && Avg(late.Where(x => !(x.CpuLoad < 85)).Select(x => x.CpuClock)) is double c2 && c1 > 0)
+            if (cpuLoad && !cpuThrottleReported && Avg(early.Where(x => !(x.CpuLoad < 85)).Select(x => x.CpuClock)) is double c1 && Avg(late.Where(x => !(x.CpuLoad < 85)).Select(x => x.CpuClock)) is double c2 && c1 > 0)
             {
                 double drop = 1 - c2 / c1;
                 double lateTemp = Avg(late.Select(x => x.CpuTemp)) ?? 0;
@@ -120,7 +127,7 @@ public static class Assessment
                     f.Add(new Finding(Severity.Warning, "Temperatur", $"CPU drosselt unter Dauerlast ({step.Name})",
                         $"Takt fällt von Ø {c1:0} auf {c2:0} MHz (−{drop * 100:0} %) bei {lateTemp:0} °C – die Kühlung reicht nicht für volle Leistung."));
             }
-            if (gpuLoad && Avg(early.Where(x => !(x.GpuLoad < 85)).Select(x => x.GpuClock)) is double g1 && Avg(late.Where(x => !(x.GpuLoad < 85)).Select(x => x.GpuClock)) is double g2 && g1 > 0)
+            if (gpuLoad && !gpuThrottleReported && Avg(early.Where(x => !(x.GpuLoad < 85)).Select(x => x.GpuClock)) is double g1 && Avg(late.Where(x => !(x.GpuLoad < 85)).Select(x => x.GpuClock)) is double g2 && g1 > 0)
             {
                 double drop = 1 - g2 / g1;
                 double lateTemp = Avg(late.Select(x => x.GpuTemp)) ?? 0;

@@ -140,6 +140,78 @@ public static class CheckSelfTest
             Expect(!run.Findings.Any(x => x.Title.Contains("Grafiktreiber installiert") || x.Title.Contains("Hohe Temperatur")), "keine der beiden Fehlmeldungen im Ergebnis");
         }
 
+        Console.WriteLine("\n[7] v5: GPU-Auslastung, Thermal Throttling, Engpass");
+        {
+            var snap = new SensorSnapshot();
+            snap.All.Add(new SensorReading(HwKind.Gpu, "NVIDIA GeForce RTX 5080", "Temperature", "GPU Core", 64, "°C"));
+            snap.All.Add(new SensorReading(HwKind.Gpu, "NVIDIA GeForce RTX 5080", "Load", "GPU Core", 0, "%"));
+            snap.All.Add(new SensorReading(HwKind.Gpu, "NVIDIA GeForce RTX 5080", "Load", "D3D 3D", 97, "%"));
+            snap.All.Add(new SensorReading(HwKind.Gpu, "NVIDIA GeForce RTX 5080", "Load", "D3D Copy", 100, "%"));
+            snap.FillHeadlines();
+            Expect(snap.GpuLoad == 97, $"„GPU Core“ 0 %, „D3D 3D“ 97 % → GPU-Last {snap.GpuLoad} % (vorher immer 0 %)");
+
+            var intel = new SensorSnapshot();
+            intel.All.Add(new SensorReading(HwKind.Cpu, "Intel Core i9-13900K", "Temperature", "CPU Package", 99, "°C"));
+            intel.All.Add(new SensorReading(HwKind.Cpu, "Intel Core i9-13900K", "Temperature", "Core #1 Distance to TjMax", 1, "°C"));
+            intel.All.Add(new SensorReading(HwKind.Cpu, "Intel Core i9-13900K", "Load", "CPU Total", 100, "%"));
+            intel.FillHeadlines();
+            Expect(intel.CpuTemp == 99 && intel.CpuTempHeadroom == 1, $"Intel: Package {intel.CpuTemp} °C, Abstand zu TjMax {intel.CpuTempHeadroom} °C erkannt");
+            Expect(Performance.CpuThrottling(intel, 100), "Intel 1 °C unter TjMax unter Last → Thermal Throttling");
+
+            Expect(Performance.CpuThrottleTemp("AMD Ryzen 7 7800X3D 8-Core Processor") == 89, "Ryzen 7 7800X3D → Grenze 89 °C");
+            Expect(Performance.CpuThrottleTemp("AMD Ryzen 7 9850X3D 8-Core Processor") == 95, "Ryzen 7 9850X3D → Grenze 95 °C");
+            Expect(Performance.CpuThrottleTemp("AMD Ryzen 9 5900X 12-Core Processor") == 90, "Ryzen 9 5900X → Grenze 90 °C");
+
+            SensorSnapshot S(int i, double cpuT, double cpuLoad, double core, double? gpuLoad, double gpuT = 60, bool? nvThermal = null) => new()
+            {
+                Time = DateTime.Today.AddSeconds(i), CpuTemp = cpuT, CpuLoad = cpuLoad, CpuCoreLoadMax = core, CpuClock = cpuT >= 94 ? 4800 : 5200,
+                GpuLoad = gpuLoad, GpuTemp = gpuLoad == null ? null : gpuT, GpuThrottleThermal = nvThermal,
+            };
+            const string zen5 = "AMD Ryzen 9 9950X 16-Core Processor";
+            var hot = Enumerable.Range(0, 120).Select(i => S(i, i < 40 ? 85 : 95, 100, 100, 2)).ToList();
+            var ph = Performance.Summarize(hot, zen5);
+            Console.WriteLine($"        CPU: {ph.CpuText}");
+            Expect(ph.CpuThrottleShare is > 0.6 and < 0.7 && ph.CpuClockDrop is > 0.07 and < 0.08, "Ryzen 9950X 80 von 120 s bei 95 °C → 67 % gedrosselt, Takt −8 %");
+            var hf = Performance.Findings(ph, zen5).First();
+            Expect(hf.Severity == Severity.Info && hf.Title.Contains("Thermal Throttling"), $"bei Ryzen 9000 als Hinweis (vorgesehen): {hf.Title}");
+            var ff = Performance.Findings(Performance.Summarize(hot, "Intel Core i7-12700K"), "Intel Core i7-12700K").ToList();
+            Expect(!ff.Any(x => x.Severity == Severity.Warning && x.Title.StartsWith("CPU")), "Intel bei 95 °C (Grenze 100 °C) → keine Drosselung");
+            var cool = Performance.Summarize(Enumerable.Range(0, 120).Select(i => S(i, 72, 100, 100, null)).ToList(), zen5);
+            Expect(Performance.Findings(cool, zen5).Single().Severity == Severity.Ok, $"72 °C unter Last → {cool.CpuText}");
+
+            var gpuHot = Performance.Summarize(Enumerable.Range(0, 120).Select(i => S(i, 60, 20, 40, 99, 84, nvThermal: i >= 60)).ToList(), zen5);
+            Expect(gpuHot.GpuThermalShare is > 0.45 and < 0.55 && gpuHot.GpuDriverFlags, $"NVIDIA meldet Thermal Slowdown → {gpuHot.GpuText}");
+            Expect(Performance.Findings(gpuHot, zen5).Any(x => x.Severity == Severity.Warning && x.Title.StartsWith("Grafikkarte")), "→ Hinweis „Grafikkarte drosselt wegen Temperatur“");
+
+            Expect(Performance.Classify(Enumerable.Range(0, 10).Select(i => S(i, 60, 30, 50, 98)).ToList()).kind == Bottleneck.Gpu, "GPU 98 % → GPU-Limit");
+            Expect(Performance.Classify(Enumerable.Range(0, 10).Select(i => S(i, 60, 35, 99, 62)).ToList()).kind == Bottleneck.Cpu, "GPU 62 %, ein CPU-Kern 99 % → CPU-Limit");
+            Expect(Performance.Classify(Enumerable.Range(0, 10).Select(i => S(i, 60, 25, 45, 55)).ToList()).kind == Bottleneck.Unclear, "GPU 55 %, CPU 25 % → kein klarer Engpass (FPS-Limit)");
+            Expect(Performance.Classify(Enumerable.Range(0, 10).Select(i => S(i, 60, 5, 10, 2)).ToList()).kind == Bottleneck.None, "keine GPU-Last → kein Engpass messbar");
+            var live = Performance.Live(Enumerable.Range(0, 10).Select(i => S(i, 60, 35, 99, 62)).ToList(), zen5);
+            Console.WriteLine($"        Live: {live.BottleneckText}");
+
+            Expect(NvidiaThrottle.Parse("Not Active, Active, Not Active, Not Active") == (true, false), "nvidia-smi: Thermal Slowdown erkannt");
+            Expect(NvidiaThrottle.Parse("Not Active, Not Active, Active, Not Active") == (false, true), "nvidia-smi: Power-Limit erkannt");
+            Expect(NvidiaThrottle.Parse("[N/A], [N/A], [N/A], [N/A]") == null, "nvidia-smi: unbekannte Werte ignoriert");
+            Expect(GpuNames.IsIntegrated("AMD Radeon(TM) Graphics") && !GpuNames.IsIntegrated("AMD Radeon RX 7900 XTX"), "AMD-iGPU wird nicht als Haupt-Grafikkarte genommen");
+        }
+
+        Console.WriteLine("\n[8] v5: Bericht ohne Fehlerliste / Protokoll");
+        {
+            var demo2 = new DemoSensorProvider { Loaded = () => false };
+            using var hub2 = new SensorHub(demo2);
+            var run2 = new TestRun("Komplettcheck", true, new[] { new RunStep { Name = "Leerlauf-Messung", Factory = () => new StressTest[] { new IdleTest() }, Duration = TimeSpan.FromSeconds(3) } })
+            {
+                SystemCheckSource = _ => ReportedPc(),
+            };
+            run2.RunAsync(hub2).Wait();
+            var full = Report.Build(run2, hub2, "", "", "");
+            var part = Report.Build(run2, hub2, "", "", "", new HashSet<string> { "log", "sensors", "system" });
+            Expect(full.Contains(">Protokoll</h2>") && full.Contains(">System</h2>"), "voller Bericht enthält System und Protokoll");
+            Expect(!part.Contains(">Protokoll</h2>") && !part.Contains(">System</h2>") && !part.Contains("Sensorwerte während"), "abgewählte Abschnitte fehlen");
+            Expect(part.Contains("Testübersicht") && part.Contains("Bewertung"), "übrige Abschnitte bleiben");
+        }
+
         Console.WriteLine(_fail == 0 ? "\nAlle Prüfungen bestanden." : $"\n{_fail} Prüfung(en) fehlgeschlagen.");
         return _fail;
     }

@@ -24,8 +24,24 @@ public static class Report
 
     public sealed record SaveResult(string? PdfPath, string? HtmlPath, string? Problem);
 
+    /// <summary>Sections of the report that can be switched off (key, label, short description).</summary>
+    public static readonly (string Key, string Label, string Hint)[] Sections =
+    {
+        ("assessment", "Bewertung", "Handlungsbedarf, Hinweise und was in Ordnung ist"),
+        ("system", "System", "Prozessor, Arbeitsspeicher, Grafikkarte, Mainboard, Windows"),
+        ("drives", "Laufwerke", "SMART-Zustand, Lebensdauer, Temperaturen"),
+        ("overview", "Testübersicht", "Tabelle aller Tests mit Ergebnis und Höchstwerten"),
+        ("details", "Details je Test", "Einstellungen und Messwerte jedes Tests"),
+        ("perf", "Drosselung & Engpass", "Thermal Throttling von CPU/GPU und CPU- oder GPU-Limit"),
+        ("charts", "Verlaufsdiagramme", "Temperaturen, Leistung, Takt und Auslastung über die Zeit"),
+        ("sensors", "Sensorwerte-Tabelle", "Min / Ø / Max aller Sensoren"),
+        ("whea", "Hardwarefehler (WHEA)", "Von Windows gemeldete Hardwarefehler während des Tests"),
+        ("errors", "Fehlerliste", "Jeder gefundene Rechen-/Speicherfehler mit Uhrzeit"),
+        ("log", "Komplettes Protokoll", "Das ganze Testprotokoll (letzte 250 Zeilen)"),
+    };
+
     /// <summary>Saves the report as PDF (and HTML if requested or if the PDF could not be created).</summary>
-    public static SaveResult Save(TestRun run, SensorHub hub, string customer, string notes, string technician, string? folder = null, bool keepHtml = false)
+    public static SaveResult Save(TestRun run, SensorHub hub, string customer, string notes, string technician, string? folder = null, bool keepHtml = false, ICollection<string>? excluded = null)
     {
         folder = string.IsNullOrWhiteSpace(folder) ? DefaultFolder : folder;
         Directory.CreateDirectory(folder);
@@ -34,7 +50,7 @@ public static class Report
         string baseName = $"{run.StartTime:yyyy-MM-dd HH-mm} RigCheck {(run.IsCompleteCheck ? "Komplettcheck" : run.Title)}{(safe.Length > 0 ? " - " + safe : "")}";
         foreach (var c in Path.GetInvalidFileNameChars()) baseName = baseName.Replace(c, '_');
 
-        string html = Build(run, hub, customer ?? "", notes ?? "", technician ?? "");
+        string html = Build(run, hub, customer ?? "", notes ?? "", technician ?? "", excluded);
         string htmlPath = Path.Combine(folder, baseName + ".html");
         string pdfPath = Path.Combine(folder, baseName + ".pdf");
 
@@ -138,8 +154,9 @@ public static class Report
         _ => "#8a8f98",
     };
 
-    public static string Build(TestRun run, SensorHub hub, string customer, string notes, string technician)
+    public static string Build(TestRun run, SensorHub hub, string customer, string notes, string technician, ICollection<string>? excluded = null)
     {
+        bool Has(string key) => excluded == null || !excluded.Contains(key);
         var (totalRam, _) = SystemInfo.Memory();
         var history = hub.HistorySince(run.StartTime.AddSeconds(-1)).Where(h => h.Time <= (run.EndTime ?? DateTime.Now).AddSeconds(1)).ToArray();
         var sb = new StringBuilder();
@@ -210,7 +227,7 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         sb.Append("</div>");
 
         // ---- assessment ----
-        if (run.Findings.Count > 0)
+        if (run.Findings.Count > 0 && Has("assessment"))
         {
             static string Icon(Severity v) => v switch
             {
@@ -241,9 +258,11 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         }
 
         // ---- system ----
+        var chk = run.Check;
+        if (Has("system"))
+        {
         sb.Append("<h2>System</h2><table>");
         sb.Append($"<tr><td class=k>Prozessor</td><td>{E(SystemInfo.CpuName)} ({Topology.PhysicalCount} Kerne / {Topology.LogicalCount} Threads, {E(SystemInfo.InstructionSets)})</td></tr>");
-        var chk = run.Check;
         sb.Append($"<tr><td class=k>Arbeitsspeicher</td><td>{E(SystemInfo.FormatBytes(totalRam))}");
         if (chk != null && chk.Ram.Count > 0)
             foreach (var m in chk.Ram)
@@ -269,9 +288,10 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         }.Where(x => x != null));
         sb.Append($"<tr><td class=k>Betriebssystem</td><td>{E(SystemInfo.OsName)}{(winExtra.Length > 0 ? " · " + E(winExtra) : "")}</td></tr>");
         sb.Append("</table>");
+        }
 
         // ---- drives ----
-        if (chk != null && chk.Drives.Count > 0)
+        if (chk != null && chk.Drives.Count > 0 && Has("drives"))
         {
             sb.Append("<h2>Laufwerke</h2><table><tr><th>Laufwerk</th><th>Typ</th><th>Zustand</th><th class=n>Lebensdauer</th><th class=n>Betriebsstd.</th><th class=n>Temperatur</th><th>Auffälligkeiten</th></tr>");
             foreach (var d in chk.Drives)
@@ -285,8 +305,10 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         }
 
         // ---- step overview ----
-        sb.Append("<h2>Testübersicht</h2><table><tr><th>#</th><th>Test</th><th class=n>Dauer</th><th>Ergebnis</th><th class=n>Fehler</th><th class=n>CPU max</th><th class=n>CPU W</th><th class=n>GPU max</th><th class=n>GPU W</th></tr>");
         int idx = 0;
+        if (Has("overview"))
+        {
+        sb.Append("<h2>Testübersicht</h2><table><tr><th>#</th><th>Test</th><th class=n>Dauer</th><th>Ergebnis</th><th class=n>Fehler</th><th class=n>CPU max</th><th class=n>CPU W</th><th class=n>GPU max</th><th class=n>GPU W</th></tr>");
         foreach (var step in run.Steps)
         {
             idx++;
@@ -298,11 +320,12 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         }
         sb.Append("</table>");
         sb.Append($"<p style=\"color:#6b7280\">Temperaturlimits: CPU {run.CpuTempLimit:0} °C, GPU {run.GpuTempLimit:0} °C · Jeder Test prüft seine Rechen- bzw. Speicherergebnisse; ein einziger Fehler gilt als instabil.</p>");
+        }
 
         // ---- step details ----
-        sb.Append("<h2>Details</h2>");
+        if (Has("details")) sb.Append("<h2>Details</h2>");
         idx = 0;
-        foreach (var step in run.Steps)
+        foreach (var step in run.Steps.Where(_ => Has("details")))
         {
             idx++;
             sb.Append($"<div class=\"step\"><b>{idx}. {E(step.Name)}</b> <span class=pill style=\"background:{StepColor(step)}\">{E(step.ResultLabel)}</span>");
@@ -324,8 +347,11 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
             sb.Append($"<div class=d>{string.Join("<br>", lines.Select(l => E(l).Replace("   ", "&nbsp;&nbsp;&nbsp;")))}</div></div>");
         }
 
+        // ---- throttling / bottleneck ----
+        if (Has("perf") && history.Length > 10) sb.Append(PerfSection(run, history));
+
         // ---- charts ----
-        if (history.Length > 2)
+        if (history.Length > 2 && Has("charts"))
         {
             var markers = run.Sessions.Select((s, i) => (s.StartTime, (i + 1).ToString())).ToList();
             if (!run.IsCompleteCheck) markers.Clear();
@@ -336,6 +362,7 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
             sb.Append(Chart("GPU-Temperatur", "°C", history, h => h.GpuTemp, "#a259ff", markers));
             sb.Append(Chart("GPU-Leistung", "W", history, h => h.GpuPower, "#7bc950", markers));
             sb.Append(Chart("CPU-Auslastung", "%", history, h => h.CpuLoad, "#5c7cfa", markers));
+            sb.Append(Chart("GPU-Auslastung", "%", history, h => h.GpuLoad, "#3fae6a", markers));
             sb.Append("</div>");
             if (markers.Count > 0) sb.Append("<p style=\"color:#6b7280;font-size:11px\">Die gestrichelten Linien markieren den Beginn der Testschritte (Nummern wie in der Testübersicht).</p>");
         }
@@ -343,7 +370,7 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
         // ---- sensors ----
         var stats = hub.Stats().Where(x => x.Count > 0 && x.Last.Type is "Temperature" or "Power" or "Clock" or "Voltage" or "Fan" or "Load")
             .OrderBy(x => x.Last.Kind).ThenBy(x => x.Last.Hardware).ThenBy(x => x.Last.Type).ThenBy(x => x.Last.Name).ToList();
-        if (stats.Count > 0)
+        if (stats.Count > 0 && Has("sensors"))
         {
             sb.Append("<h2>Sensorwerte während der Tests</h2><table><tr><th>Hardware</th><th>Sensor</th><th class=n>Min</th><th class=n>Ø</th><th class=n>Max</th></tr>");
             foreach (var st in stats)
@@ -356,7 +383,7 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
 
         // ---- WHEA ----
         var whea = run.WheaDuringRun;
-        if (whea.Count > 0)
+        if (whea.Count > 0 && Has("whea"))
         {
             sb.Append($"<h2>Hardwarefehler laut Windows (WHEA) während des Tests ({whea.Count})</h2><table>");
             foreach (var w in whea.Take(50))
@@ -366,7 +393,7 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
 
         // ---- errors ----
         var errors = run.Sessions.SelectMany(s => s.Errors).OrderBy(e => e.Time).ToList();
-        if (errors.Count > 0)
+        if (errors.Count > 0 && Has("errors"))
         {
             sb.Append($"<h2>Fehler ({run.ErrorCount})</h2><table>");
             foreach (var e in errors.Take(150))
@@ -376,12 +403,46 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
 
         // ---- log ----
         var log = run.FullLog;
-        sb.Append("<h2 class=\"page\">Protokoll</h2><pre>");
-        if (log.Count > 250) sb.Append(E($"… ({log.Count - 250} ältere Zeilen ausgelassen)\n"));
-        foreach (var l in log.TakeLast(250)) sb.Append(E(l)).Append('\n');
-        sb.Append("</pre>");
+        if (Has("log"))
+        {
+            sb.Append("<h2 class=\"page\">Protokoll</h2><pre>");
+            if (log.Count > 250) sb.Append(E($"… ({log.Count - 250} ältere Zeilen ausgelassen)\n"));
+            foreach (var l in log.TakeLast(250)) sb.Append(E(l)).Append('\n');
+            sb.Append("</pre>");
+        }
         sb.Append($"<div class=\"foot\">Erstellt mit RigCheck {typeof(Report).Assembly.GetName().Version?.ToString(3)} am {DateTime.Now:dd.MM.yyyy HH:mm} Uhr</div>");
         sb.Append("</body></html>");
+        return sb.ToString();
+    }
+
+    private static string PerfSection(TestRun run, SensorSnapshot[] history)
+    {
+        var sb = new StringBuilder();
+        string cpu = SystemInfo.CpuName;
+        var total = Performance.Summarize(history, cpu);
+        sb.Append("<h2>Drosselung &amp; Engpass</h2><table>");
+        sb.Append($"<tr><td class=k>CPU – Thermal Throttling</td><td>{E(total.CpuText)}</td></tr>");
+        sb.Append($"<tr><td class=k>GPU – Thermal Throttling</td><td>{E(total.GpuText)}{(total.GpuDriverFlags ? " <span style=\"color:#6b7280\">(laut NVIDIA-Treiber)</span>" : "")}</td></tr>");
+        sb.Append($"<tr><td class=k>Engpass (Bottleneck)</td><td>{E(total.BottleneckText)}</td></tr>");
+        sb.Append("</table>");
+        var rows = new List<string>();
+        int idx = 0;
+        foreach (var step in run.Steps)
+        {
+            idx++;
+            var s = step.Session;
+            if (s == null) continue;
+            var h = history.Where(x => x.Time >= s.StartTime && x.Time <= (s.EndTime ?? DateTime.Now)).ToArray();
+            if (h.Length < 10) continue;
+            var p = Performance.Summarize(h, cpu);
+            if (p.CpuLoadedSeconds < 20 && p.GpuLoadedSeconds < 20 && p.MainBottleneck == null) continue;
+            rows.Add($"<tr><td>{idx}</td><td>{E(step.Name)}</td><td>{E(p.CpuText)}</td><td>{E(p.GpuText)}</td><td>{E(p.BottleneckText)}</td></tr>");
+        }
+        if (rows.Count > 1)
+            sb.Append("<table style=\"margin-top:8px\"><tr><th>#</th><th>Test</th><th>CPU-Drosselung</th><th>GPU-Drosselung</th><th>Engpass</th></tr>" + string.Concat(rows) + "</table>");
+        sb.Append("<p style=\"color:#6b7280;font-size:11px\">Thermal Throttling = die CPU/GPU senkt ihren Takt, weil sie ihre Temperaturgrenze erreicht. " +
+                  "Engpass: GPU-Limit (Grafikkarte voll ausgelastet) ist der Normalfall; CPU-Limit bedeutet, dass die CPU die Grafikkarte ausbremst. " +
+                  "Bei den RigCheck-Tests belasten CPU- und GPU-Tests gezielt nur eine Komponente – aussagekräftig für Spiele ist der Engpass vor allem im Live-Monitoring während eines Spiels.</p>");
         return sb.ToString();
     }
 

@@ -15,10 +15,24 @@ public sealed class SensorSnapshot
     public double? CpuTemp, CpuPower, CpuClock, CpuClockMax, CpuLoad, CpuVcore;
     public double? GpuTemp, GpuHotspot, GpuPower, GpuLoad, GpuClock, GpuVramUsed;
     public double? RamLoad, RamUsedGb;
+    /// <summary>Load of the busiest CPU core (a game is often limited by one core, not by the total load).</summary>
+    public double? CpuCoreLoadMax;
+    /// <summary>Intel: smallest "distance to TjMax" of all cores (°C below the throttle temperature).</summary>
+    public double? CpuTempHeadroom;
+    /// <summary>NVIDIA (nvidia-smi): the driver reports that the GPU lowers its clock because of temperature / the power limit.</summary>
+    public bool? GpuThrottleThermal, GpuThrottlePower;
 
     public List<SensorReading> All { get; } = new();
 
     /// <summary>Derives the headline values from the raw readings (used by the hardware-monitor provider).</summary>
+    /// <summary>Load sensors that say how busy the GPU is (not copy / video / memory controller).</summary>
+    public static bool IsGpuEngineLoad(string name) =>
+        name.Equals("GPU Core", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("D3D 3D", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("D3D Compute", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("D3D Cuda", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("D3D Graphics", StringComparison.OrdinalIgnoreCase);
+
     public void FillHeadlines()
     {
         IEnumerable<SensorReading> Of(HwKind k, string type) => All.Where(r => r.Kind == k && r.Type == type);
@@ -32,7 +46,7 @@ public sealed class SensorSnapshot
         double? Max(IEnumerable<SensorReading> src) => src.Any() ? src.Max(r => r.Value) : null;
 
         // ---- CPU ----
-        var temps = Of(HwKind.Cpu, "Temperature").ToList();
+        var temps = Of(HwKind.Cpu, "Temperature").Where(t => !t.Name.Contains("Distance", StringComparison.OrdinalIgnoreCase)).ToList();
         CpuTemp = Named(temps, "CPU Package", "Core (Tctl/Tdie)", "Core (Tdie)", "Tdie", "Tctl", "Package")?.Value
                   ?? Max(temps.Where(t => t.Name.StartsWith("Core") || t.Name.StartsWith("CCD")))
                   ?? Max(temps);
@@ -44,6 +58,9 @@ public sealed class SensorSnapshot
         if (clocks.Count > 0) { CpuClock = clocks.Average(c => c.Value); CpuClockMax = clocks.Max(c => c.Value); }
 
         CpuLoad = Named(Of(HwKind.Cpu, "Load"), "CPU Total")?.Value;
+        CpuCoreLoadMax = Max(Of(HwKind.Cpu, "Load").Where(r => r.Name.StartsWith("CPU Core #")));
+        var distance = Of(HwKind.Cpu, "Temperature").Where(t => t.Name.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (distance.Count > 0) CpuTempHeadroom = distance.Min(t => t.Value);
 
         CpuVcore = Named(Of(HwKind.Cpu, "Voltage"), "Core (SVI3 TFN)", "Core (SVI2 TFN)", "CPU Core", "Core", "Vcore")?.Value
                    ?? Named(Of(HwKind.Mainboard, "Voltage"), "Vcore", "CPU Core", "CPU VCORE")?.Value;
@@ -57,7 +74,9 @@ public sealed class SensorSnapshot
             GpuTemp = Named(g.Where(r => r.Type == "Temperature"), "GPU Core")?.Value ?? Max(g.Where(r => r.Type == "Temperature"));
             GpuHotspot = Named(g.Where(r => r.Type == "Temperature"), "GPU Hot Spot", "GPU Hotspot")?.Value;
             GpuPower = Named(g.Where(r => r.Type == "Power"), "GPU Package", "GPU Power", "GPU Board Power", "GPU Core")?.Value ?? Max(g.Where(r => r.Type == "Power"));
-            GpuLoad = Named(g.Where(r => r.Type == "Load"), "GPU Core", "D3D 3D")?.Value;
+            // "GPU Core" reads 0 % on some cards / drivers (e.g. new GeForce RTX 50): also use the Windows engine loads
+            // (3D, compute, CUDA) and take the busiest one.
+            GpuLoad = Max(g.Where(r => r.Type == "Load" && IsGpuEngineLoad(r.Name)));
             GpuClock = Named(g.Where(r => r.Type == "Clock"), "GPU Core")?.Value;
             GpuVramUsed = Named(g.Where(r => r.Type == "SmallData"), "GPU Memory Used", "D3D Dedicated Memory Used")?.Value;
         }

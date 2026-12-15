@@ -39,6 +39,8 @@ public sealed class AppSettings
     public double RightWidth { get; set; } = 330;
     /// <summary>Path of Cinebench.exe (empty = search automatically).</summary>
     public string CinebenchPath { get; set; } = "";
+    /// <summary>Report sections switched off by the user (keys of Report.Sections; new sections are included by default).</summary>
+    public List<string> ReportExcluded { get; set; } = new();
 
     /// <summary>Stable id of this PC (derived from the Windows installation, never stored – the settings may travel on a USB stick).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
