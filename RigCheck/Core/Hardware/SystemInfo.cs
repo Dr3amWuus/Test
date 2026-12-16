@@ -110,6 +110,59 @@ public static class SystemInfo
         }
     }
 
+    /// <summary>Mainboard and BIOS separately (BIOS version, date, BIOS maker), null where unknown.</summary>
+    public sealed record BiosData(string Board, string? BoardVendor, string? Version, DateTime? Date, string? BiosVendor)
+    {
+        public string AgeText => Date is DateTime d
+            ? (DateTime.Now - d).TotalDays < 45 ? "aktuell (unter 6 Wochen alt)"
+              : (DateTime.Now - d).TotalDays < 365 ? $"{(int)((DateTime.Now - d).TotalDays / 30.4)} Monate alt"
+              : $"{(DateTime.Now - d).TotalDays / 365.25:0.0} Jahre alt".Replace('.', ',')
+            : "";
+
+        /// <summary>Web search for the BIOS downloads of this board on the maker's website.</summary>
+        public string SearchUrl
+        {
+            get
+            {
+                string v = (BoardVendor ?? "").ToLowerInvariant();
+                string site = v.Contains("gigabyte") ? "gigabyte.com" : v.Contains("asus") ? "asus.com" : v.Contains("micro-star") || v.Contains("msi") ? "msi.com"
+                    : v.Contains("asrock") ? "asrock.com" : v.Contains("biostar") ? "biostar.com.tw" : v.Contains("dell") ? "dell.com" : v.Contains("lenovo") ? "lenovo.com"
+                    : v.Contains("hp") || v.Contains("hewlett") ? "hp.com" : v.Contains("acer") ? "acer.com" : v.Contains("nzxt") ? "nzxt.com" : "";
+                string q = $"{Board} BIOS download" + (site.Length > 0 ? " site:" + site : "");
+                return "https://www.google.com/search?q=" + Uri.EscapeDataString(q);
+            }
+        }
+    }
+
+    private static BiosData? _bios;
+    public static BiosData Bios => _bios ??= ReadBios();
+
+    private static BiosData ReadBios()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+                if (k != null)
+                {
+                    string? V(string n) => Inventory.Clean(k.GetValue(n)?.ToString());
+                    DateTime? date = DateTime.TryParseExact(V("BIOSReleaseDate"), "MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out var d) ? d : null;
+                    return new BiosData($"{V("BaseBoardManufacturer")} {V("BaseBoardProduct")}".Trim(), V("BaseBoardManufacturer"), V("BIOSVersion"), date, V("BIOSVendor"));
+                }
+            }
+            else if (File.Exists("/sys/class/dmi/id/board_name"))
+            {
+                string? R(string f) { try { return Inventory.Clean(File.ReadAllText("/sys/class/dmi/id/" + f)); } catch { return null; } }
+                DateTime? date = DateTime.TryParseExact(R("bios_date"), "MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d) ? d : null;
+                return new BiosData($"{R("board_vendor")} {R("board_name")}".Trim(), R("board_vendor"), R("bios_version"), date, R("bios_vendor"));
+            }
+        }
+        catch { }
+        return new BiosData("Unbekannt", null, null, null, null);
+    }
+
     public static string Mainboard
     {
         get

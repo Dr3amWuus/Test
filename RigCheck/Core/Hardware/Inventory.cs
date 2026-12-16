@@ -33,7 +33,7 @@ public static class Inventory
     {
         new("System", "Micro-Star International MS-7E26", "To be filled by O.E.M.", ""),
         new("Mainboard", "MSI MAG X870 TOMAHAWK WIFI (MS-7E51)", "07E5112_P81E123456", "Version 1.0"),
-        new("BIOS", "American Megatrends 1.A20", null, "vom 12.09.2026"),
+        new("BIOS", "Version 1.A20", null, "vom 12.09.2026 · 3 Monate alt · American Megatrends"),
         new("Prozessor", SystemInfo.CpuName, null, "Sockel AM5 · Seriennummer nicht auslesbar"),
         new("Arbeitsspeicher", "G.Skill F5-6000J3038F16G (16 GB)", "00000000", "DIMM_A2 · DDR5 6000 MT/s"),
         new("Arbeitsspeicher", "G.Skill F5-6000J3038F16G (16 GB)", "00000000", "DIMM_B2 · DDR5 6000 MT/s"),
@@ -71,7 +71,7 @@ public static class Inventory
         if (s.Length == 0) return null;
         string l = s.ToLowerInvariant();
         if (l is "default string" or "to be filled by o.e.m." or "system serial number" or "none" or "n/a" or "[n/a]" or "not specified" or "not applicable"
-            || Regex.IsMatch(s, "^[0F]+$")) return null;
+            || Regex.IsMatch(s, "^[0F]+$") || Regex.IsMatch(l, @"^[x.\s]+$")) return null;
         return s;
     }
 
@@ -84,11 +84,13 @@ public static class Inventory
             if (model.Length > 0 && Str(o, "IdentifyingNumber") is { } sn) list.Add(new("System", model, sn));
         }
         foreach (var o in Wmi("SELECT Manufacturer, Product, SerialNumber, Version FROM Win32_BaseBoard"))
-            list.Add(new("Mainboard", $"{Str(o, "Manufacturer")} {Str(o, "Product")}".Trim(), Str(o, "SerialNumber"), Str(o, "Version") is { } v ? "Version " + v : ""));
+            list.Add(new("Mainboard", $"{Str(o, "Manufacturer")} {Str(o, "Product")}".Trim(), Str(o, "SerialNumber"), Str(o, "Version") is { } v && v.Any(char.IsDigit) ? "Revision " + v : ""));
         foreach (var o in Wmi("SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS"))
         {
             string date = Str(o, "ReleaseDate") is { Length: >= 8 } d ? $"vom {d[6..8]}.{d[4..6]}.{d[..4]}" : "";
-            list.Add(new("BIOS", $"{Str(o, "Manufacturer")} {Str(o, "SMBIOSBIOSVersion")}".Trim(), null, date));
+            var bios = SystemInfo.Bios;
+            list.Add(new("BIOS", "Version " + (Str(o, "SMBIOSBIOSVersion") ?? "unbekannt"), null,
+                string.Join(" · ", new[] { date, bios.AgeText, Str(o, "Manufacturer") }.Where(x => !string.IsNullOrEmpty(x)))));
         }
         foreach (var o in Wmi("SELECT Name, SocketDesignation FROM Win32_Processor"))
             list.Add(new("Prozessor", Str(o, "Name") ?? SystemInfo.CpuName, null, $"{(Str(o, "SocketDesignation") is { } so ? "Sockel " + so + " · " : "")}Seriennummer nicht auslesbar"));

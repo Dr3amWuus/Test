@@ -284,7 +284,10 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
             if (drv != null) sb.Append($"<br><span style=\"color:#6b7280\">Treiber {E(drv.Version)}{(drv.Date is DateTime dd ? $" vom {dd:dd.MM.yyyy}" : "")}</span>");
             sb.Append("</td></tr>");
         }
-        sb.Append($"<tr><td class=k>Mainboard</td><td>{E(SystemInfo.Mainboard)}</td></tr>");
+        var bios = SystemInfo.Bios;
+        sb.Append($"<tr><td class=k>Mainboard</td><td>{E(bios.Board)}</td></tr>");
+        if (bios.Version != null)
+            sb.Append($"<tr><td class=k>BIOS</td><td>Version {E(bios.Version)}{(bios.Date is DateTime bd ? $" vom {bd:dd.MM.yyyy}" : "")}{(bios.AgeText.Length > 0 ? $" <span style=\"color:#6b7280\">({E(bios.AgeText)})</span>" : "")}</td></tr>");
         string winExtra = chk == null ? "" : string.Join(" · ", new[]
         {
             chk.WindowsActivated is bool a ? (a ? "aktiviert" : "nicht aktiviert") : null,

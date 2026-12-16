@@ -243,6 +243,10 @@ public static class CheckSelfTest
             Expect(found, "gespeicherter Test wird für den Vergleich gefunden");
             foreach (var file in Directory.GetFiles(RunArchive.Folder, "*_vorher.json")) File.Delete(file);
 
+            var gb = new SystemInfo.BiosData("Gigabyte Technology Co., Ltd. B850 GAMING WIFI6", "Gigabyte Technology Co., Ltd.", "F12c", DateTime.Now.AddDays(-148), "American Megatrends International, LLC.");
+            Expect(gb.AgeText == "4 Monate alt", $"BIOS F12c vom {gb.Date:dd.MM.yyyy} → „{gb.AgeText}“");
+            Expect(gb.SearchUrl.Contains("site%3Agigabyte.com") && gb.SearchUrl.Contains("B850%20GAMING%20WIFI6"), "BIOS-Suche auf gigabyte.com für das B850 GAMING WIFI6");
+            Expect(Inventory.Clean("x.x") == null && Inventory.Clean("Default string") == null, "Platzhalter „x.x“ / „Default string“ ausgeblendet");
             Expect(Inventory.BoardPartner(@"PCI\VEN_10DE&DEV_2C02&SUBSYS_89D41043&REV_A1\4&1") == "ASUS", "Grafikkarten-Hersteller aus der PCI-ID: ASUS");
             Expect(Inventory.BoardPartner(@"PCI\VEN_1002&DEV_744C&SUBSYS_E4711DA2&REV_C8") == "Sapphire", "… Sapphire");
             Expect(Inventory.Clean("To be filled by O.E.M.") == null && Inventory.Clean("00000000") == null && Inventory.Clean(" S7KHNJ0X123 ") == "S7KHNJ0X123", "Platzhalter-Seriennummern werden ausgeblendet");

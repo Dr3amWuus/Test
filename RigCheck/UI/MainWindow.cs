@@ -518,7 +518,18 @@ public sealed class MainWindow : Window
         var modules = SystemInfo.MemoryModules();
         Info("Arbeitsspeicher", SystemInfo.FormatBytes(ram) + (modules.Count > 0 ? "\n" + string.Join("\n", modules) : ""));
         foreach (var g in SystemInfo.Gpus) Info("Grafikkarte", $"{g.Name}  ({SystemInfo.FormatBytes(g.DedicatedVideoMemory)})");
-        Info("Mainboard", SystemInfo.Mainboard);
+        var bios = SystemInfo.Bios;
+        Info("Mainboard", bios.Board);
+        Info("BIOS", bios.Version == null ? "unbekannt"
+            : $"Version {bios.Version}{(bios.Date is DateTime bd ? $" vom {bd:dd.MM.yyyy}" : "")}{(bios.AgeText.Length > 0 ? $"  ({bios.AgeText})" : "")}{(bios.BiosVendor != null ? " · " + bios.BiosVendor : "")}");
+        var biosSearch = new Button { Content = "Nach neuerem BIOS suchen (Herstellerseite)", Padding = new Thickness(10, 3), FontSize = 12, Margin = new Thickness(0, 2, 0, 4) };
+        ToolTip.SetTip(biosSearch, "Öffnet die Suche nach BIOS-Downloads für dieses Mainboard auf der Seite des Herstellers – dort die neueste Version mit der installierten vergleichen.");
+        biosSearch.Click += (_, _) => Open(bios.SearchUrl);
+        if (bios.BoardVendor != null)
+        {
+            sys.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            Grid.SetRow(biosSearch, row); Grid.SetColumn(biosSearch, 1); sys.Children.Add(biosSearch); row++;
+        }
         Info("Betriebssystem", SystemInfo.OsName);
         var sysPanel = new StackPanel { Children = { Label("System", 20, Palette.Text, FontWeight.SemiBold), sys } };
         if (_hub.Hint != null)
