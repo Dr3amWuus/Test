@@ -138,7 +138,8 @@ public static class Drivers
             }
             else if (d.Class == "Display")
             {
-                if (d.DeviceId.StartsWith("ROOT", StringComparison.OrdinalIgnoreCase) || d.DeviceId.StartsWith("SWD", StringComparison.OrdinalIgnoreCase)) { other++; continue; }
+                if (d.DeviceId.StartsWith("ROOT", StringComparison.OrdinalIgnoreCase) || d.DeviceId.StartsWith("SWD", StringComparison.OrdinalIgnoreCase)
+                    || d.DeviceId.StartsWith("VMBUS", StringComparison.OrdinalIgnoreCase)) { other++; continue; } // virtual displays (remote desktop, Hyper-V)
                 string vendor = GpuVendor(d);
                 if (vendor.Length > 0 && !d.IsMicrosoft && !gpuVendors.Contains(vendor)) gpuVendors.Add(vendor);
                 int months = d.Date is DateTime dt ? (DateTime.Now.Year - dt.Year) * 12 + DateTime.Now.Month - dt.Month : 0;
@@ -172,10 +173,12 @@ public static class Drivers
         bool Chipset(string v) => all.Any(d => d.Class == "System" && (d.Provider ?? "").Contains(v, StringComparison.OrdinalIgnoreCase));
         if (all.Count > 0)
         {
-            if (cpuVendor == "AMD" && !Chipset("AMD") && !Chipset("Advanced Micro Devices"))
+            // only on real AMD/Intel chipsets (not in virtual machines)
+            bool Hw(string ven) => all.Any(d => d.DeviceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase) && d.DeviceId.Contains(ven, StringComparison.OrdinalIgnoreCase));
+            if (cpuVendor == "AMD" && Hw("VEN_1022") && !Chipset("AMD") && !Chipset("Advanced Micro Devices"))
                 hints.Add(new DriverHint(Severity.Warning, "AMD-Chipsatztreiber fehlt",
                     "Ohne ihn fehlen u. a. die Energiesparpläne und bei X3D-CPUs die richtige Kernverteilung in Spielen – bei AMD herunterladen (Chipsatz zum Mainboard, z. B. B650/X870)."));
-            else if (cpuVendor == "Intel" && !Chipset("Intel"))
+            else if (cpuVendor == "Intel" && Hw("VEN_8086") && !Chipset("Intel"))
                 hints.Add(new DriverHint(Severity.Info, "Kein Intel-Chipsatztreiber gefunden",
                     "Windows bringt Basistreiber mit; der Intel-Treiber-Assistent oder die Mainboard-Herstellerseite liefern den aktuellen Chipsatz-/ME-Treiber."));
             int broken = important.Count(d => d.Severity == Severity.Critical);

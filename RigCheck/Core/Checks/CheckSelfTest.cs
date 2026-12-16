@@ -286,8 +286,10 @@ public static class CheckSelfTest
             Expect(D("HID-konformes") == null && D("USB-Massenspeicher") == null && r.OtherCount >= 2, "Windows-Geräte (Maus, USB-Stick) werden nur gezählt");
             Expect(!r.Hints.Any(h => h.Title.Contains("Chipsatz")), "AMD-Chipsatztreiber vorhanden → kein Hinweis");
             Expect(r.GpuVendors.Contains("NVIDIA") && r.Links.Any(l => l.Url.Contains("nvidia.com")) && r.Links.Any(l => l.Url.Contains("amd.com")), "Links zu NVIDIA- und AMD-Treiberseite");
-            var noChip = Drivers.Analyze(Drivers.Demo().Where(d => d.Class != "System").ToList(), "AMD Ryzen 7 9800X3D");
+            var noChip = Drivers.Analyze(Drivers.Demo().Where(d => d.Class != "System").Append(new("PCI-Standard-Hostbrücke", "System", "10.0.26100.1", null, "Microsoft", "(Standardsystemgeräte)", @"PCI\VEN_1022&DEV_14D8", 0)).ToList(), "AMD Ryzen 7 9800X3D");
             Expect(noChip.Hints.Any(h => h.Severity == Severity.Warning && h.Title == "AMD-Chipsatztreiber fehlt"), "ohne AMD-Systemtreiber → „AMD-Chipsatztreiber fehlt“");
+            var vm = Drivers.Analyze(new() { new("Microsoft Hyper-V Video", "Display", "10.0.26100.1150", new DateTime(2006, 6, 21), "Microsoft", "Microsoft", @"VMBUS\{DA0A7802}", 0) }, "AMD EPYC 9V74 80-Core Processor");
+            Expect(vm.Important.Count == 0 && vm.Hints.All(h => h.Severity == Severity.Ok), "virtuelle Maschine: kein Fehlalarm (Hyper-V-Grafik, Chipsatz)");
             var ms = Drivers.Analyze(new() { new("Microsoft Basic Display Adapter", "Display", "10.0.26100.1", DateTime.Now.AddYears(-2), "Microsoft", "(Standardanzeigetypen)", @"PCI\VEN_10DE&DEV_2C05", 0) }, "Intel Core i7");
             Expect(ms.Important.Single().Severity == Severity.Warning && ms.Important.Single().Note!.Contains("Standardtreiber"), "Grafik nur mit Windows-Standardtreiber → Hinweis");
             Expect(new DriverInfo("x", null, null, DateTime.Now.AddMonths(-14), null, null, "", 0).AgeText == "1 Jahr 2 Monate alt", "Alter „1 Jahr 2 Monate alt“");
