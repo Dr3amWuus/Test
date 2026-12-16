@@ -57,7 +57,7 @@ QUELLE
 4. PRÜFEN
    - `docker compose ps` muss „healthy“ zeigen. Danach muss `curl http://localhost:PORT/healthz` antworten.
    - `curl -H "X-RigCheck-Token: <TOKEN>" http://localhost:PORT/api/ping` liefert die hubName-Antwort.
-   - `GET /api/benchmarks` muss mit JSON antworten, z. B. `[]` bei einer neuen Installation. Ist ein
+   - `GET /api/benchmarks` und `GET /api/workshop` müssen mit JSON antworten, z. B. `[]` bei einer neuen Installation. Ist ein
      Passwort gesetzt, vorher das Login-Cookie holen.
    - Falls Benachrichtigungen eingerichtet sind, eine Testnachricht schicken:
      ohne Passwort `curl -X POST http://localhost:PORT/api/test-notification`. Mit Passwort vorher über
@@ -67,9 +67,11 @@ QUELLE
      `dotnet run --project RigCheck -- --selftest --only RAM --step-seconds 20 --demo-sensors --report
       --hub http://localhost:PORT --token <TOKEN> --pc-name "Testplatz"`
      Danach muss der „Testplatz“ in der Web-App erscheinen, mit grünem Online-Punkt und IP-Adresse
-     sowie der Ampel-Bewertung (z. B. „IN ORDNUNG“). Der Bericht muss unter „Berichte“ liegen.
+     sowie der Ampel-Bewertung (z. B. „IN ORDNUNG“). Der Bericht muss unter „Berichte“ liegen, und im
+     Tab „Werkstatt“ muss der Test mit Kunde „Max Mustermann“ und Teileliste stehen.
      Den Test-PC danach über die Web-App („PC aus der Liste entfernen“) oder
-     DELETE /api/pcs/<id> wieder entfernen.
+     DELETE /api/pcs/<id> wieder entfernen, ebenso in der Werkstatt („PC mit allen Tests … löschen“
+     bzw. DELETE /api/workshop/<pcId>).
 
 5. UPDATE-HILFE
    - Lege /opt/rigcheck/update-hub.sh an: git pull, dann docker compose up -d --build im Ordner
