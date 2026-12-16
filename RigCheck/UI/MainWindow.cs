@@ -985,6 +985,8 @@ public sealed class MainWindow : Window
                 GetRun = () => _run,
                 GetCustomer = () => _customerText,
                 GetCaps = () => _caps,
+                // older tests (also from other PCs tested with this stick) go into the hub's workshop history
+                GetArchive = () => RunArchive.All().Select(r => r.ToHubRecord()),
             };
             c.CommandReceived += cmd => Dispatcher.UIThread.Post(() => OnHubCommand(cmd));
             _caps = BuildCaps();
@@ -1681,7 +1683,13 @@ public sealed class MainWindow : Window
         {
             run.Customer = string.IsNullOrWhiteSpace(run.Customer) ? _customer.Text : run.Customer;
             var summary = RunSummary.From(run, _hub);
-            _ = Task.Run(() => RunArchive.Save(summary));
+            _ = Task.Run(async () =>
+            {
+                summary.WithMachineInfo(run);
+                RunArchive.Save(summary);
+                // workshop history on the home server
+                if (_hubClient is { } hc) await hc.UploadRunAsync(summary.ToHubRecord());
+            });
         }
         if (_autoReport.IsChecked == true && anyRan) await CreateReportAsync(open: false);
     }

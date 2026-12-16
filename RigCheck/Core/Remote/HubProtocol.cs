@@ -187,3 +187,35 @@ public static class BenchmarkMath
         return new BenchmarkComparison { Count = others.Count, Median = median, Best = others[^1], Ratio = median > 0 ? s.Score / median : 0 };
     }
 }
+
+/// <summary>One part with serial number (parts list of a PC).</summary>
+public sealed class HubPart
+{
+    public string Kind { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string? Serial { get; set; }
+    public string? Details { get; set; }
+}
+
+/// <summary>A finished test as kept in the hub's workshop history ("Werkstatt"). Sent after every run and for older runs from the "Verlauf" folder.</summary>
+public sealed class HubRunRecord
+{
+    public string Id { get; set; } = "";
+    /// <summary>Stable hardware id of the tested PC (same PC = same id, also after renaming).</summary>
+    public string PcId { get; set; } = "";
+    public string PcName { get; set; } = "";
+    public string Customer { get; set; } = "";
+    public string Title { get; set; } = "";
+    public bool CompleteCheck { get; set; }
+    public DateTime Start { get; set; }
+    public DateTime End { get; set; }
+    /// <summary>green | yellow | red | grey</summary>
+    public string Verdict { get; set; } = "";
+    public string VerdictText { get; set; } = "";
+    public Dictionary<string, double> Metrics { get; set; } = new();
+    public List<HubStep> Steps { get; set; } = new();
+    public List<HubFinding> Findings { get; set; } = new();
+    public HubSystem? System { get; set; }
+    public List<HubPart> Parts { get; set; } = new();
+    public string? AppVersion { get; set; }
+}

@@ -82,6 +82,7 @@ public static class Program
                 GetRun = () => current,
                 GetCustomer = () => "Max Mustermann - Auftrag 4711",
                 Interval = TimeSpan.FromSeconds(1),
+                GetArchive = () => RunArchive.All().Select(r => r.ToHubRecord()),
             };
             hubClient.CommandReceived += c => { Console.WriteLine($"   << Hub-Befehl: {c.Type}"); if (c.Type == "stop") current?.Stop(); };
             hubClient.Start();
@@ -146,7 +147,9 @@ public static class Program
             // --compare-last: before/after with the previous run of this PC (the run is archived like in the app)
             RunSummary? before = args.Contains("--compare-last") ? RunArchive.ForThisPc(run.Id).FirstOrDefault() : null;
             if (args.Contains("--compare-last")) Console.WriteLine($"    Vergleich mit: {before?.Label ?? "(kein früherer Test)"}");
-            RunArchive.Save(RunSummary.From(run, hub));
+            var summary = RunSummary.From(run, hub).WithMachineInfo(run);
+            RunArchive.Save(summary);
+            if (hubClient != null) Console.WriteLine("    Test an Hub-Werkstatt gesendet: " + hubClient.UploadRunAsync(summary.ToHubRecord()).GetAwaiter().GetResult());
             if (args.Contains("--report"))
             {
                 var r = Report.Save(run, hub, "Max Mustermann - Auftrag 4711", "Testlauf", "PC-Service Muster", Path.Combine(Path.GetTempPath(), "rigcheck-reports"), keepHtml: true, compare: before);

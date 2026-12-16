@@ -20,6 +20,10 @@ public sealed class RunSummary
     public string VerdictText { get; set; } = "";
     public Dictionary<string, double> Metrics { get; set; } = new();
     public List<StepSummary> Steps { get; set; } = new();
+    /// <summary>For the workshop history in the hub: hardware, parts with serial numbers and the main findings.</summary>
+    public RigCheck.Remote.HubSystem? System { get; set; }
+    public List<RigCheck.Remote.HubPart> Parts { get; set; } = new();
+    public List<RigCheck.Remote.HubFinding> Findings { get; set; } = new();
 
     public string Label => $"{Start:dd.MM.yyyy HH:mm} · {(CompleteCheck ? "Komplettcheck" : Title)}{(Customer.Length > 0 ? " · " + Customer : "")} · {VerdictShort}";
     public string VerdictShort => Verdict switch { "green" => "in Ordnung", "yellow" => "mit Hinweisen", "red" => "Fehler", _ => "abgebrochen" };
@@ -48,6 +52,28 @@ public sealed class RunSummary
         ("disk.write", "Datenträger Schreiben", "MB/s", "0", true),
         ("errors", "Rechen-/Speicherfehler", "", "0", false),
         ("whea", "Hardwarefehler (WHEA)", "", "0", false),
+    };
+
+    /// <summary>Adds hardware, parts list and findings (slow: WMI) – done once when the run is archived.</summary>
+    public RunSummary WithMachineInfo(TestRun run)
+    {
+        try { System = RigCheck.Remote.HubClient.DescribeSystem(); } catch { }
+        try { Parts = Hardware.Inventory.Collect().Select(i => new RigCheck.Remote.HubPart { Kind = i.Kind, Model = i.Model, Serial = i.Serial, Details = i.Details }).ToList(); } catch { }
+        try
+        {
+            Findings = run.Findings.Where(f => f.Severity >= Severity.Info).OrderByDescending(f => f.Severity).Take(12)
+                .Select(f => new RigCheck.Remote.HubFinding { Severity = f.Severity.ToString().ToLowerInvariant(), Category = f.Category, Title = f.Title, Detail = f.Detail }).ToList();
+        }
+        catch { }
+        return this;
+    }
+
+    public RigCheck.Remote.HubRunRecord ToHubRecord() => new()
+    {
+        Id = Id, PcId = PcId, PcName = PcName, Customer = Customer, Title = Title, CompleteCheck = CompleteCheck, Start = Start, End = End,
+        Verdict = Verdict, VerdictText = VerdictText, Metrics = Metrics, System = System, Parts = Parts, Findings = Findings,
+        AppVersion = RigCheck.Remote.HubClient.AppVersion,
+        Steps = Steps.Select(s => new RigCheck.Remote.HubStep { Name = s.Name, Result = s.Result, State = "done", PlannedSec = s.Seconds, Errors = s.Errors, CpuTempMax = s.CpuTempMax, GpuTempMax = s.GpuTempMax, Failed = s.Errors > 0 }).ToList(),
     };
 
     public static RunSummary From(TestRun run, SensorHub? hub)
@@ -142,6 +168,20 @@ public static class RunArchive
             File.WriteAllText(Path.Combine(Folder, $"{s.Start:yyyy-MM-dd_HH-mm-ss}_{s.Id}.json"), JsonSerializer.Serialize(s, Json));
         }
         catch { }
+    }
+
+    /// <summary>All archived runs (all PCs tested with this stick), newest first.</summary>
+    public static List<RunSummary> All()
+    {
+        var list = new List<RunSummary>();
+        try
+        {
+            if (!Directory.Exists(Folder)) return list;
+            foreach (var f in Directory.EnumerateFiles(Folder, "*.json"))
+                try { if (JsonSerializer.Deserialize<RunSummary>(File.ReadAllText(f)) is { } s && s.Id.Length > 0) list.Add(s); } catch { }
+        }
+        catch { }
+        return list.OrderByDescending(s => s.Start).ToList();
     }
 
     /// <summary>Earlier runs of this PC, newest first (runs that did not get far are skipped).</summary>

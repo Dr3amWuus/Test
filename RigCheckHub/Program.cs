@@ -57,7 +57,7 @@ bool WebOk(HttpContext ctx) =>
 app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path.Value ?? "";
-    bool isClientApi = path is "/api/ping" or "/api/status" or "/api/report" or "/api/benchmark";
+    bool isClientApi = path is "/api/ping" or "/api/status" or "/api/report" or "/api/benchmark" or "/api/run" or "/api/run-ids";
     bool isPublic = path is "/api/login" or "/healthz" || !path.StartsWith("/api/") && !path.StartsWith("/reports/");
     if (isClientApi && !ClientOk(ctx)) { ctx.Response.StatusCode = 401; return; }
     if (!isClientApi && !isPublic && !WebOk(ctx)) { ctx.Response.StatusCode = 401; return; }
@@ -95,6 +95,16 @@ app.MapPost("/api/report", async (HttpContext ctx, string pcId, string? runId, s
     if (cfg.PaperlessUrl.Length > 0) _ = notifier.SendToPaperlessAsync(info, bytes);
     return Results.Ok(new { saved = info.File });
 });
+
+app.MapPost("/api/run", (HubRunRecord r) =>
+{
+    if (string.IsNullOrWhiteSpace(r.Id) || string.IsNullOrWhiteSpace(r.PcId) || r.Id.Length > 64 || r.PcId.Length > 128) return Results.BadRequest();
+    store.AddRun(r);
+    log.LogInformation("Werkstatt: Test {Title} von {Pc} ({Customer}) gespeichert", r.Title, r.PcName, r.Customer);
+    return Results.Ok();
+});
+
+app.MapGet("/api/run-ids", () => Results.Json(store.RunIds()));
 
 // ---------------------------------------------------------------- web app
 app.MapPost("/api/login", (LoginRequest req, HttpContext ctx) =>
@@ -139,6 +149,12 @@ app.MapGet("/api/benchmarks", () => Results.Json(store.BenchmarkSummary()));
 app.MapDelete("/api/pcs/{id}", (string id) => store.Remove(id) ? Results.Ok() : Results.NotFound());
 
 app.MapGet("/api/reports", () => Results.Json(store.Reports()));
+
+app.MapGet("/api/workshop", () => Results.Json(store.Workshop()));
+
+app.MapGet("/api/workshop/{pcId}", (string pcId) => store.WorkshopPc(pcId) is { } d ? Results.Json(d) : Results.NotFound());
+
+app.MapDelete("/api/workshop/{pcId}", (string pcId) => store.RemoveWorkshopPc(pcId) ? Results.Ok() : Results.NotFound());
 
 app.MapGet("/reports/{file}", (string file) =>
 {

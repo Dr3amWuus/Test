@@ -105,3 +105,9 @@ details.oks{margin-top:6px}details.oks summary{cursor:pointer;color:#86efac;font
 .seg.on{border-color:var(--accent);background:rgba(59,130,246,.14)}
 table.bt{width:100%;border-collapse:collapse;font-size:13.5px}table.bt td,table.bt th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:left}
 table.bt th{color:var(--muted);font-weight:600;font-size:12px}table.bt .n{text-align:right;font-variant-numeric:tabular-nums}
+.search{position:sticky;top:calc(env(safe-area-inset-top,0px) + 57px);z-index:4;background:var(--bg);padding:2px 0 10px}
+.search input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;font-size:16px}
+details.more{margin-top:10px}details.more summary{cursor:pointer;color:var(--muted);font-size:13.5px;padding:6px 0}
+.dl{font-size:12px;font-weight:700;color:var(--muted)}.dl.up{color:var(--good)}.dl.down{color:#fca5a5}
+table.parts td{vertical-align:top}table.parts .sn{font:12.5px ui-monospace,Consolas,monospace;text-align:right;word-break:break-all;color:#c9ced6}
+a.btn{text-decoration:none;color:var(--text);text-align:center}

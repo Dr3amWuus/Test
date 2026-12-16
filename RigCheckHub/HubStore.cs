@@ -46,6 +46,8 @@ public sealed class HubStore
     private readonly List<ReportInfo> _reports = new();
     private readonly List<BenchmarkSample> _bench = new();
     private readonly string _benchFile;
+    private readonly List<HubRunRecord> _runs = new();
+    private readonly string _runsFile;
     private readonly HubConfig _cfg;
     private readonly string _stateFile, _reportDir;
     private DateTime _lastSave;
@@ -63,6 +65,8 @@ public sealed class HubStore
         _stateFile = Path.Combine(cfg.DataDir, "state.json");
         _reportDir = Path.Combine(cfg.DataDir, "reports");
         _benchFile = Path.Combine(cfg.DataDir, "benchmarks.json");
+        _runsFile = Path.Combine(cfg.DataDir, "werkstatt.json");
+        try { if (File.Exists(_runsFile)) _runs.AddRange(JsonSerializer.Deserialize<List<HubRunRecord>>(File.ReadAllText(_runsFile), Json) ?? new()); } catch { }
         try { if (File.Exists(_benchFile)) _bench.AddRange(JsonSerializer.Deserialize<List<BenchmarkSample>>(File.ReadAllText(_benchFile), Json) ?? new()); } catch { }
         Directory.CreateDirectory(_reportDir);
         try
@@ -313,6 +317,111 @@ public sealed class HubStore
                 Mx(chunk.Select(c => c.Gp)), Mx(chunk.Select(c => c.Cl)), Mx(chunk.Select(c => c.Gl))));
         }
         return result;
+    }
+
+    // ------------------------------------------------------------ workshop history ("Werkstatt")
+
+    /// <summary>Stores (or replaces) a finished run.</summary>
+    public void AddRun(HubRunRecord r)
+    {
+        lock (_lock)
+        {
+            _runs.RemoveAll(x => x.Id == r.Id);
+            if (r.Customer?.Length > 120) r.Customer = r.Customer[..120];
+            r.Parts = r.Parts.Take(60).ToList();
+            r.Findings = r.Findings.Take(20).ToList();
+            r.Steps = r.Steps.Take(40).ToList();
+            _runs.Add(r);
+            SaveRuns();
+        }
+    }
+
+    private void SaveRuns()
+    {
+        try
+        {
+            var tmp = _runsFile + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_runs, Json));
+            File.Move(tmp, _runsFile, true);
+        }
+        catch { }
+    }
+
+    public List<string> RunIds()
+    {
+        lock (_lock) return _runs.Select(r => r.Id).ToList();
+    }
+
+    private static readonly string[] HeadlineMetrics = { "cpu.temp.max", "gpu.temp.max", "bench.cb.multi", "bench.cpu", "bench.gpu" };
+
+    private object Brief(HubRunRecord r) => new
+    {
+        id = r.Id, title = r.Title, completeCheck = r.CompleteCheck, start = r.Start, end = r.End, customer = r.Customer,
+        verdict = r.Verdict, verdictText = r.VerdictText,
+        metrics = r.Metrics.Where(m => HeadlineMetrics.Contains(m.Key)).ToDictionary(m => m.Key, m => m.Value),
+        errors = r.Metrics.GetValueOrDefault("errors"),
+        reports = _reports.Where(x => x.RunId == r.Id).Select(x => x.File).ToList(),
+    };
+
+    /// <summary>All tested PCs with the latest state – the web app filters them (customer, PC, model, serial number).</summary>
+    public object Workshop()
+    {
+        lock (_lock)
+        {
+            return _runs.GroupBy(r => r.PcId).OrderByDescending(g => g.Max(r => r.Start)).Select(g =>
+            {
+                var runs = g.OrderByDescending(r => r.Start).ToList();
+                var last = runs[0];
+                var withParts = runs.FirstOrDefault(r => r.Parts.Count > 0);
+                return new
+                {
+                    pcId = g.Key, pcName = last.PcName,
+                    customer = runs.Select(r => r.Customer).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c)) ?? "",
+                    customers = runs.Select(r => r.Customer).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().ToList(),
+                    system = runs.Select(r => r.System).FirstOrDefault(s => s != null),
+                    runCount = runs.Count, last = Brief(last), first = runs[^1].Start,
+                    // search text: everything the workshop might type in
+                    search = string.Join(" ", runs.Select(r => r.Customer).Append(last.PcName).Append(g.Key)
+                        .Concat(new[] { last.System?.Cpu, last.System?.Gpu, last.System?.Board })
+                        .Concat(withParts?.Parts.SelectMany(p => new[] { p.Model, p.Serial }) ?? Enumerable.Empty<string?>())
+                        .Where(x => !string.IsNullOrWhiteSpace(x))).ToLowerInvariant(),
+                };
+            }).ToList();
+        }
+    }
+
+    public object? WorkshopPc(string pcId)
+    {
+        lock (_lock)
+        {
+            var runs = _runs.Where(r => r.PcId == pcId).OrderByDescending(r => r.Start).ToList();
+            if (runs.Count == 0) return null;
+            var parts = runs.FirstOrDefault(r => r.Parts.Count > 0);
+            var ids = runs.Select(r => r.Id).ToHashSet();
+            return new
+            {
+                pcId, pcName = runs[0].PcName,
+                customers = runs.Select(r => r.Customer).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().ToList(),
+                system = runs.Select(r => r.System).FirstOrDefault(s => s != null),
+                parts = parts?.Parts ?? new(), partsDate = parts?.Start,
+                runs = runs.Select(r => new
+                {
+                    id = r.Id, title = r.Title, completeCheck = r.CompleteCheck, start = r.Start, end = r.End, customer = r.Customer,
+                    verdict = r.Verdict, verdictText = r.VerdictText, metrics = r.Metrics, steps = r.Steps, findings = r.Findings, appVersion = r.AppVersion,
+                    reports = _reports.Where(x => x.RunId == r.Id).OrderByDescending(x => x.Time).Select(x => x.File).ToList(),
+                }).ToList(),
+            };
+        }
+    }
+
+    public bool RemoveWorkshopPc(string pcId)
+    {
+        lock (_lock)
+        {
+            int n = _runs.RemoveAll(r => r.PcId == pcId);
+            if (n > 0) SaveRuns();
+            return n > 0;
+        }
     }
 
     // ------------------------------------------------------------ reports

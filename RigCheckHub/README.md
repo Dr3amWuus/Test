@@ -11,6 +11,10 @@ Auf dem Handy siehst du dann alle laufenden Tests in einer Web-App, die sich als
 - **Bewertung:** Ampel und Befunde (WHEA, Drosselung, XMP, PCIe, SMART …) direkt in der App
 - **Vergleichswerte:** Benchmark-Ergebnisse pro CPU-/GPU-Modell werden gesammelt (Tab „Mehr“); RigCheck warnt, wenn
   ein PC deutlich unter dem Durchschnitt gleicher Modelle liegt
+- **Werkstatt (Tab „Werkstatt“):** jeder getestete PC mit Kunde, Hardware, Testverlauf (Ampel, Messwerte mit Änderung zum
+  vorherigen Test, Testschritte, Befunde, PDF-Bericht) und Teileliste mit Seriennummern. Suche nach Kunde, PC-Name,
+  Modell oder Seriennummer. Tests, die ohne Verbindung gemacht wurden (Ordner „Verlauf“, z. B. auf dem USB-Stick),
+  werden beim nächsten Verbinden automatisch nachgeladen. Gespeichert in `werkstatt.json` im Datenordner.
 - **Berichte:** Die PDF-Berichte landen automatisch auf dem Server (Tab „Berichte“), auf Wunsch auch direkt in **Paperless-ngx**
 - **Push-Nachrichten** (ntfy oder Telegram):
   - ✅ / ⚠️ / ❌ wenn ein Test fertig ist, mit Ampel, wichtigsten Befunden und maximalen Temperaturen

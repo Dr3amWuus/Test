@@ -137,4 +137,8 @@ jobs:
           dotnet run -c Release --project RigCheck -- --selftest --only RAM --step-seconds 5 --demo-sensors \
             --hub localhost:8088 --token ci-token --pc-name CI
           curl -fs localhost:8088/api/overview | grep -q '"pcName":"CI"'
+          # workshop history: the finished run is stored with customer and parts list
+          curl -fs localhost:8088/api/workshop | tee workshop.json | grep -q 'Max Mustermann'
+          grep -q '"runCount":' workshop.json
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-RigCheck-Token: wrong' localhost:8088/api/run-ids)" = "401"
           docker logs hub

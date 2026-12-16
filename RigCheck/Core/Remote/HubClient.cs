@@ -103,6 +103,7 @@ public sealed class HubClient : IDisposable
             }
             var reply = await resp.Content.ReadFromJsonAsync<HubReply>(Json, _cts.Token);
             Connected = true; LastError = null; LastContact = DateTime.Now;
+            if (!_synced && GetArchive != null) { _synced = true; _ = Task.Run(() => SyncArchiveAsync(GetArchive())); }
             if (reply != null)
             {
                 HubName = reply.HubName;
@@ -138,6 +139,38 @@ public sealed class HubClient : IDisposable
         }
         catch { return false; }
     }
+
+    /// <summary>Sends a finished run to the workshop history of the hub.</summary>
+    public async Task<bool> UploadRunAsync(HubRunRecord record)
+    {
+        try
+        {
+            using var resp = await _http.PostAsJsonAsync("api/run", record, Json, _cts.Token);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    private bool _synced;
+
+    /// <summary>Uploads runs from the local "Verlauf" folder that the hub does not know yet (once per connection; also runs tested offline).</summary>
+    public async Task<int> SyncArchiveAsync(IEnumerable<HubRunRecord> local)
+    {
+        try
+        {
+            var known = await _http.GetFromJsonAsync<List<string>>("api/run-ids", Json, _cts.Token) ?? new();
+            var set = new HashSet<string>(known);
+            int n = 0;
+            foreach (var r in local.Where(r => !set.Contains(r.Id)))
+                if (await UploadRunAsync(r)) n++;
+            _synced = true;
+            return n;
+        }
+        catch { _synced = false; return -1; }
+    }
+
+    /// <summary>Called by the app: source of the local archive for <see cref="SyncArchiveAsync"/>.</summary>
+    public Func<IEnumerable<HubRunRecord>>? GetArchive { get; init; }
 
     // ------------------------------------------------------------------ status
 
@@ -290,7 +323,7 @@ public sealed class HubClient : IDisposable
 
     private static double? Max(double? a, double? b) => a == null ? b : b == null ? a : Math.Max(a.Value, b.Value);
 
-    private static HubSystem DescribeSystem()
+    public static HubSystem DescribeSystem()
     {
         var sys = new HubSystem();
         try { sys.Cpu = SystemInfo.CpuName; } catch { }

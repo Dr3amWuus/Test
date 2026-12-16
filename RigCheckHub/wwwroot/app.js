@@ -2,7 +2,7 @@
 // RigCheck Hub – mobile web app (no framework, no build step).
 const $ = s => document.querySelector(s);
 const view = $('#view');
-const S = { tab: 'pcs', pc: null, overview: null, detail: null, reports: null, bench: null, offlineSeconds: 45, needLogin: false, lastOk: 0, busy: false,
+const S = { tab: 'pcs', pc: null, ws: null, workshop: null, wsDetail: null, wsQuery: '', wsLoaded: 0, overview: null, detail: null, reports: null, bench: null, offlineSeconds: 45, needLogin: false, lastOk: 0, busy: false,
   form: { mode: 'preset', preset: 'standard', test: 'cpu', minutes: 30, customer: '', notes: '' }, formOpen: false };
 const VERDICT = { green: ['good', 'IN ORDNUNG'], yellow: ['warn', 'HINWEISE'], red: ['bad', 'FEHLER'], grey: ['idle', 'ABGEBROCHEN'] };
 const COL = { cpu: '#d6722a', gpu: '#4c9bf5' };
@@ -375,11 +375,109 @@ function renderMore() {
   };
 }
 
+
+// ------------------------------------------------------------------ workshop ("Werkstatt"): every tested PC with history and parts
+const METRICS = [
+  ['cpu.temp.max', 'CPU-Temperatur max.', '°C', false], ['cpu.temp.avg', 'CPU-Temp. Ø unter Last', '°C', false], ['cpu.temp.idle', 'CPU-Temp. Leerlauf', '°C', false],
+  ['cpu.clock.avg', 'CPU-Takt Ø', 'MHz', true], ['cpu.power.max', 'CPU-Leistung max.', 'W', null], ['cpu.throttle', 'CPU Throttling', '%', false],
+  ['gpu.temp.max', 'GPU-Temperatur max.', '°C', false], ['gpu.hotspot.max', 'GPU-Hotspot max.', '°C', false], ['gpu.clock.avg', 'GPU-Takt Ø', 'MHz', true],
+  ['gpu.power.max', 'GPU-Leistung max.', 'W', null], ['gpu.throttle', 'GPU Throttling', '%', false],
+  ['bench.cb.multi', 'Cinebench Multi', 'Pkt.', true], ['bench.cb.single', 'Cinebench Single', 'Pkt.', true], ['bench.cpu', 'CPU-Benchmark', 'Pkt.', true],
+  ['bench.gpu', 'GPU-Rechenleistung', 'GFLOPS', true], ['bench.3d', 'GPU 3D-Last', 'FPS', true],
+  ['disk.read', 'Datenträger Lesen', 'MB/s', true], ['disk.write', 'Datenträger Schreiben', 'MB/s', true],
+  ['errors', 'Rechen-/Speicherfehler', '', false], ['whea', 'Hardwarefehler (WHEA)', '', false],
+];
+const date = t => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const vBadge = v => { const b = VERDICT[v] || VERDICT.grey; return `<span class="badge ${b[0]}">${b[1]}</span>`; };
+
+function wsMatches(p, q) {
+  return q.split(/\s+/).filter(Boolean).every(w => p.search.includes(w));
+}
+
+function renderWorkshop() {
+  if (!$('#wsq')) {
+    view.innerHTML = `<div class="search"><input id="wsq" type="search" placeholder="Suchen: Kunde, PC, Seriennummer, Grafikkarte …" autocomplete="off" value="${esc(S.wsQuery)}"></div>
+      <div class="sub" id="wscount" style="margin:0 4px 10px"></div><div id="wslist"></div>`;
+    $('#wsq').addEventListener('input', e => { S.wsQuery = e.target.value; renderWorkshopList(); });
+  }
+  renderWorkshopList();
+}
+
+function renderWorkshopList() {
+  const list = S.workshop, el = $('#wslist');
+  if (!el) return;
+  if (!list) { el.innerHTML = '<div class="empty">Lade …</div>'; return; }
+  if (!list.length) {
+    el.innerHTML = `<div class="empty"><b>Noch keine Tests in der Werkstatt</b>Jeder fertige Test eines verbundenen PCs landet hier automatisch – mit Kunde, Ergebnis, Messwerten und Teileliste mit Seriennummern.
+      Ältere Tests aus dem Ordner „Verlauf“ (USB-Stick) werden beim nächsten Verbinden nachgeladen.</div>`;
+    $('#wscount').textContent = '';
+    return;
+  }
+  const q = S.wsQuery.trim().toLowerCase();
+  const hits = q ? list.filter(p => wsMatches(p, q)) : list;
+  $('#wscount').textContent = q ? `${hits.length} von ${list.length} PCs` : `${list.length} PCs · ${list.reduce((a, p) => a + p.runCount, 0)} Tests`;
+  el.innerHTML = hits.length === 0 ? '<div class="empty">Nichts gefunden.</div>' : hits.map(p => {
+    const l = p.last, sys = p.system || {}, m = l.metrics || {};
+    const vals = [m['cpu.temp.max'] != null ? `CPU max ${num(m['cpu.temp.max'])} °C` : '', m['gpu.temp.max'] != null ? `GPU max ${num(m['gpu.temp.max'])} °C` : '',
+      m['bench.cb.multi'] != null ? `Cinebench ${num(m['bench.cb.multi'])}` : ''].filter(Boolean).join(' · ');
+    return `<div class="card pc" data-ws="${esc(p.pcId)}">
+      <div class="row"><div class="grow"><div class="name">${esc(p.customer || p.pcName)}</div>
+        <div class="sub">${esc(p.customer ? p.pcName + ' · ' : '')}${esc([sys.cpu, sys.gpu].filter(Boolean).join(' · '))}</div></div>${vBadge(l.verdict)}</div>
+      <div class="sub" style="margin-top:8px">Zuletzt ${dateTime(l.start)} · ${esc(l.completeCheck ? 'Komplettcheck' : l.title)}${p.runCount > 1 ? ` · ${p.runCount} Tests seit ${date(p.first)}` : ''}</div>
+      ${vals ? `<div class="sub">${vals}</div>` : ''}
+      ${p.customers.length > 1 ? `<div class="sub">Kunden: ${esc(p.customers.join(', '))}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function delta(key, cur, prev) {
+  const d = METRICS.find(x => x[0] === key);
+  if (!d || prev == null || cur == null || d[3] == null) return '';
+  const diff = cur - prev;
+  if (Math.abs(diff) < (d[2] === '°C' || d[2] === '%' || d[2] === '' ? 1 : Math.abs(prev) * 0.02)) return '<span class="dl">=</span>';
+  const better = d[3] ? diff > 0 : diff < 0;
+  const txt = d[2] === '°C' || d[2] === '' || d[2] === '%' ? `${diff > 0 ? '+' : '−'}${num(Math.abs(diff))}` : `${diff > 0 ? '+' : '−'}${num(Math.abs(diff / prev * 100))} %`;
+  return `<span class="dl ${better ? 'up' : 'down'}">${txt}</span>`;
+}
+
+function renderWorkshopPc() {
+  const d = S.wsDetail;
+  if (!d) { view.innerHTML = '<div class="empty">Lade …</div>'; return; }
+  const sys = d.system || {};
+  const kv = [['CPU', sys.cpu], ['Grafikkarte', sys.gpu], ['Arbeitsspeicher', sys.ram], ['Mainboard', sys.board], ['Windows', sys.os]].filter(x => x[1]);
+  const runs = d.runs.map((r, i) => {
+    const prev = d.runs.slice(i + 1).find(x => x.completeCheck === r.completeCheck) || d.runs[i + 1];
+    const mets = METRICS.filter(x => r.metrics[x[0]] != null && !(['errors', 'whea'].includes(x[0]) && r.metrics[x[0]] === 0 && !(prev && prev.metrics[x[0]] > 0)));
+    return `<div class="card run v-${esc(r.verdict)} verdict">
+      <div class="row"><div class="grow"><div class="name" style="font-size:15.5px">${esc(r.completeCheck ? 'Komplettcheck' : r.title)}</div>
+        <div class="sub">${dateTime(r.start)} · ${dur((new Date(r.end) - new Date(r.start)) / 1000)}${r.customer ? ' · ' + esc(r.customer) : ''}</div></div>${vBadge(r.verdict)}</div>
+      ${r.verdictText ? `<div class="sub" style="white-space:normal;margin-top:6px">${esc(r.verdictText)}</div>` : ''}
+      ${r.findings && r.findings.length ? findingsBlock(r.findings.filter(f => f.severity !== 'info').slice(0, 4), true) : ''}
+      ${r.reports.length ? `<div class="btns" style="margin-top:10px;flex-wrap:wrap">${r.reports.map(f => `<a class="btn small" href="reports/${encodeURIComponent(f)}" target="_blank" rel="noopener">PDF-Bericht</a>`).join('')}</div>` : ''}
+      <details class="more"><summary>Messwerte${prev ? ` (Änderung zum ${date(prev.start)})` : ''}, Testschritte</summary>
+        <table class="bt">${mets.map(x => `<tr><td>${esc(x[1])}</td><td class="n">${num(r.metrics[x[0]])} ${esc(x[2])}</td><td class="n">${prev ? delta(x[0], r.metrics[x[0]], prev.metrics[x[0]]) : ''}</td></tr>`).join('')}</table>
+        ${r.steps.length ? `<ul class="steps" style="margin-top:8px">${r.steps.map(s => `<li><span class="ic ${s.failed ? 'fail' : 'done'}">${s.failed ? '✕' : '✓'}</span><span class="grow">${esc(s.name)}<div class="sub">${esc(s.result || '')}</div></span><span class="peak">${s.cpuTempMax != null ? `CPU ${num(s.cpuTempMax)} °C` : ''}${s.gpuTempMax != null ? `<br>GPU ${num(s.gpuTempMax)} °C` : ''}</span></li>`).join('')}</ul>` : ''}
+        ${r.findings && r.findings.length ? `<div style="margin-top:8px">${findingsBlock(r.findings, false)}</div>` : ''}
+      </details></div>`;
+  }).join('');
+  view.innerHTML = `
+    <div class="card"><div class="name">${esc(d.customers[0] || d.pcName)}</div>
+      <div class="sub">${esc(d.pcName)}${d.customers.length > 1 ? ' · früher: ' + esc(d.customers.slice(1).join(', ')) : ''}</div>
+      ${kv.length ? `<dl class="kv" style="margin-top:10px">${kv.map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl>` : ''}</div>
+    <h2>Testverlauf (${d.runs.length})</h2>${runs}
+    ${d.parts.length ? `<h2>Teileliste mit Seriennummern</h2><div class="card">
+      <table class="bt parts">${d.parts.map(p => `<tr><td><div class="sub">${esc(p.kind)}</div>${esc(p.model)}${p.details ? `<div class="sub" style="white-space:normal">${esc(p.details)}</div>` : ''}</td><td class="sn">${esc(p.serial || '–')}</td></tr>`).join('')}</table>
+      <div class="btns" style="margin-top:10px"><button class="btn small" data-copyparts>Kopieren</button><span class="sub" style="align-self:center">Stand ${date(d.partsDate)}</span></div></div>` : ''}
+    <button class="danger" data-wsremove="${esc(d.pcId)}">PC mit allen Tests aus der Werkstatt löschen</button>`;
+}
+
 function render() {
   if (S.needLogin) return renderLogin();
-  $('#back').hidden = !S.pc;
+  $('#back').hidden = !S.pc && !S.ws;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   if (S.pc) return renderDetail();
+  if (S.ws) return renderWorkshopPc();
+  if (S.tab === 'workshop') return renderWorkshop();
   if (S.tab === 'reports') return renderReports();
   if (S.tab === 'more') return renderMore();
   renderList();
@@ -396,6 +494,16 @@ async function refresh() {
     $('#hubname').textContent = o.hubName === 'RigCheck Hub' ? 'Hub' : o.hubName;
     if (S.pc) S.detail = await api('api/pcs/' + encodeURIComponent(S.pc)).catch(e => { if (e.message === 'HTTP 404') { go(null); } return null; });
     if (S.tab === 'reports' && !S.pc) S.reports = await api('api/reports');
+    // workshop data changes rarely: reload every 30 s and only redraw when something changed (keeps open details / scroll position)
+    if (S.tab === 'workshop' && !S.pc) {
+      if (Date.now() - S.wsLoaded < 30000 && (S.ws ? S.wsDetail : S.workshop)) return;
+      S.wsLoaded = Date.now();
+      const data = S.ws ? await api('api/workshop/' + encodeURIComponent(S.ws)).catch(() => null) : await api('api/workshop');
+      const key = JSON.stringify(data);
+      if (key === S.wsKey && (S.ws ? S.wsDetail : S.workshop)) return;
+      S.wsKey = key;
+      if (S.ws) S.wsDetail = data; else S.workshop = data;
+    }
     const typing = S.formOpen && document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
     if (S.formOpen && !typing) readForm();
     if ((S.tab !== 'more' || !view.innerHTML) && !typing) render();
@@ -413,13 +521,32 @@ function updateConn() {
 function go(pc) {
   if (pc !== S.pc) S.formOpen = false;
   S.pc = pc; S.detail = null;
+  if (!pc && S.ws) { S.ws = null; S.wsDetail = null; S.wsLoaded = 0; }
   history.replaceState(null, '', pc ? '#pc=' + encodeURIComponent(pc) : '#' + S.tab);
+  render(); refresh(); window.scrollTo(0, 0);
+}
+
+function goWs(id) {
+  S.ws = id; S.wsDetail = null; S.wsLoaded = 0; S.wsKey = null;
+  history.replaceState(null, '', id ? '#ws=' + encodeURIComponent(id) : '#workshop');
   render(); refresh(); window.scrollTo(0, 0);
 }
 
 view.addEventListener('click', async e => {
   const pc = e.target.closest('[data-pc]');
   if (pc) return go(pc.dataset.pc);
+  const wsc = e.target.closest('[data-ws]');
+  if (wsc) return goWs(wsc.dataset.ws);
+  if (e.target.closest('[data-copyparts]') && S.wsDetail) {
+    const t = S.wsDetail.parts.map(p => [p.kind, p.model, p.serial || '', p.details || ''].join('\t')).join('\n');
+    try { await navigator.clipboard.writeText('Komponente\tModell\tSeriennummer\tDetails\n' + t); e.target.textContent = 'Kopiert ✓'; } catch { alert(t); }
+    return;
+  }
+  const wsr = e.target.closest('[data-wsremove]');
+  if (wsr && confirm('Diesen PC mit allen gespeicherten Tests aus der Werkstatt löschen? Berichte (PDF) bleiben erhalten.')) {
+    await api('api/workshop/' + encodeURIComponent(wsr.dataset.wsremove), { method: 'DELETE' }).catch(() => {});
+    S.workshop = null; return goWs(null);
+  }
   if (e.target.closest('[data-open]')) { S.formOpen = true; return render(); }
   if (e.target.closest('[data-close]')) { readForm(); S.formOpen = false; return render(); }
   const pr = e.target.closest('[data-preset]');
@@ -461,12 +588,13 @@ view.addEventListener('click', async e => {
     go(null);
   }
 });
-$('#back').onclick = () => go(null);
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; go(null); });
+$('#back').onclick = () => S.pc ? go(null) : goWs(null);
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.ws = null; S.wsDetail = null; S.wsLoaded = 0; go(null); });
 
 const h = location.hash;
 if (h.startsWith('#pc=')) S.pc = decodeURIComponent(h.slice(4));
-else if (['#reports', '#more'].includes(h)) S.tab = h.slice(1);
+else if (h.startsWith('#ws=')) { S.tab = 'workshop'; S.ws = decodeURIComponent(h.slice(4)); }
+else if (['#reports', '#more', '#workshop'].includes(h)) S.tab = h.slice(1);
 render(); refresh();
 setInterval(refresh, 3000);
 setInterval(updateConn, 2000);
