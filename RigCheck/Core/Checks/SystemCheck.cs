@@ -52,6 +52,10 @@ public sealed class SystemCheckResult
     public double? SystemDriveFreePercent { get; set; }
     public List<WheaEvent> RecentWhea { get; init; } = new();
     public List<CrashEvent> RecentCrashes { get; init; } = new();
+    /// <summary>Driver overview (reiter "Treiber & Abstürze"); its chipset/audio/network hints also go into the assessment.</summary>
+    public DriverReport? Drivers { get; set; }
+    /// <summary>Blue screens / crashes of the last 90 days, explained.</summary>
+    public CrashReport? Crashes { get; set; }
     public bool Supported { get; init; } = true;
 
     /// <summary>Findings of the configuration (without the stress test part).</summary>
@@ -177,9 +181,13 @@ public sealed class SystemCheckResult
             string.Join(", ", RecentWhea.Where(w => w.Kind != WheaKind.Fatal).GroupBy(w => w.KindText).Select(g => $"{g.Key}: {g.Count()}"))));
         int bsod = RecentCrashes.Count(c => c.Kind == "Bluescreen"), power = RecentCrashes.Count - bsod;
         if (bsod > 0) f.Add(new Finding(Severity.Warning, "Windows", $"{bsod} Bluescreen(s) in den letzten 30 Tagen",
-            string.Join(", ", RecentCrashes.Where(c => c.Kind == "Bluescreen").Take(5).Select(c => $"{c.Time:dd.MM.} {c.Detail}"))));
+            CrashAnalysis.Describe(RecentCrashes.Where(c => c.Kind == "Bluescreen")) + " – Details im Reiter „Treiber & Abstürze“."));
         if (power > 0) f.Add(new Finding(Severity.Info, "Windows", $"{power}× unerwartet ausgeschaltet in den letzten 30 Tagen",
             "Stromausfall, Reset-Taste, Absturz oder Netzteil – " + string.Join(", ", RecentCrashes.Where(c => c.Kind != "Bluescreen").Take(5).Select(c => $"{c.Time:dd.MM. HH:mm}"))));
+        if (Crashes is { } cr && cr.DriverResets.Count > 0)
+            f.Add(new Finding(Severity.Info, "Grafikkarte", $"Grafiktreiber {cr.DriverResets.Count}× abgestürzt und neu gestartet (letzte {cr.Days} Tage)",
+                $"„{cr.DriverResets[0].Driver} reagiert nicht mehr“, zuletzt {cr.DriverResets[0].Time:dd.MM. HH:mm} – Grafiktreiber, GPU-Übertaktung oder Stromversorgung der Karte."));
+        if (Drivers != null) f.AddRange(Drivers.Findings());
         if (RecentWhea.Count == 0 && RecentCrashes.Count == 0 && OperatingSystem.IsWindows())
             f.Add(new Finding(Severity.Ok, "Windows", "Keine Abstürze oder Hardwarefehler in den letzten 30 Tagen"));
         return f;
@@ -206,6 +214,8 @@ public static class SystemCheck
             RecentCrashes = EventLogs.Crashes(since),
         };
         r.RamSlots = slots;
+        Try(() => r.Drivers = Checks.Drivers.Check(r.CpuName));
+        Try(() => r.Crashes = CrashAnalysis.Analyze());
         Try(() =>
         {
             using var s = new ManagementObjectSearcher("SELECT SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS");
@@ -262,7 +272,7 @@ public static class SystemCheck
 
     private static void Try(Action a) { try { a(); } catch { } }
 
-    private static DateTime? WmiDate(string? s)
+    internal static DateTime? WmiDate(string? s)
     {
         if (string.IsNullOrEmpty(s) || s.Length < 8) return null;
         return DateTime.TryParseExact(s[..8], "yyyyMMdd", null, System.Globalization.DateTimeStyles.None, out var d) ? d : null;
@@ -328,6 +338,8 @@ public static class SystemCheck
         var ssd = new DriveHealthInfo { Model = "Samsung SSD 990 PRO 2TB", Bus = "NVMe", Media = "SSD", SizeBytes = 2_000_398_934_016, LifeLeft = 99, AvailableSpare = 100, PowerOnHours = 41, Temperature = 38, TemperatureLimit = 82, WindowsHealth = 0 };
         var hdd = new DriveHealthInfo { Model = "WDC WD20EZRZ-00Z5HB0", Bus = "SATA", Media = "HDD", SizeBytes = 2_000_398_934_016, PowerOnHours = 31877, Temperature = 34, Reallocated = 8, Pending = 0, WindowsHealth = 0 };
         ssd.Evaluate(); hdd.Evaluate();
+        r.Drivers = Checks.Drivers.Check(r.CpuName);
+        r.Crashes = CrashAnalysis.Analyze();
         r.Drives.Add(ssd); r.Drives.Add(hdd);
         return r;
     }

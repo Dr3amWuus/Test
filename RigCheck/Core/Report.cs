@@ -32,6 +32,8 @@ public static class Report
         ("compare", "Vorher / Nachher", "Vergleich mit einem früheren Test dieses PCs (oben auswählen)"),
         ("inventory", "Teileliste mit Seriennummern", "Mainboard, BIOS, RAM, Grafikkarte, Laufwerke, Netzwerk, Monitore"),
         ("drives", "Laufwerke", "SMART-Zustand, Lebensdauer, Temperaturen"),
+        ("drivers", "Treiber", "Grafik-, Chipsatz-, Audio- und Netzwerktreiber mit Version und Alter"),
+        ("crashes", "Abstürze & Bluescreens", "Bluescreens der letzten 90 Tage mit Erklärung und wahrscheinlicher Ursache"),
         ("overview", "Testübersicht", "Tabelle aller Tests mit Ergebnis und Höchstwerten"),
         ("details", "Details je Test", "Einstellungen und Messwerte jedes Tests"),
         ("perf", "Drosselung & Engpass", "Thermal Throttling von CPU/GPU und CPU- oder GPU-Limit"),
@@ -135,6 +137,7 @@ public static class Report
     // =====================================================================  HTML
 
     private static string E(string s) => WebUtility.HtmlEncode(s);
+    private static string Col(Severity s) => s switch { Severity.Critical => "#d64545", Severity.Warning => "#d08a12", Severity.Info => "#3b82f6", _ => "#1f9d55" };
     // InvariantGlobalization is on, so build the German number format by hand.
     private static readonly NumberFormatInfo De = new() { NumberDecimalSeparator = ",", NumberGroupSeparator = "." };
     private static string N(double v, string fmt = "0.0") => v.ToString(fmt, De);
@@ -323,6 +326,43 @@ pre{font-size:10.5px;background:#f6f7f9;padding:10px;border-radius:8px;white-spa
                 sb.Append($"<td>{E(string.Join("; ", d.Notes))}</td></tr>");
             }
             sb.Append("</table>");
+        }
+
+        // ---- drivers ----
+        if (chk?.Drivers is { Supported: true } drvRep && drvRep.Important.Count > 0 && Has("drivers"))
+        {
+            sb.Append("<h2>Treiber</h2>");
+            foreach (var h in drvRep.Hints.Where(h => h.Severity >= Severity.Info))
+                sb.Append($"<p style=\"margin:4px 0\"><span class=pill style=\"background:{Col(h.Severity)}\">{(h.Severity >= Severity.Warning ? "Hinweis" : "Info")}</span> <b>{E(h.Title)}</b> <span style=\"color:#4b5563\">{E(h.Detail ?? "")}</span></p>");
+            sb.Append("<table><tr><th>Gerät</th><th>Art</th><th>Anbieter</th><th>Version</th><th>Datum</th><th>Bewertung</th></tr>");
+            foreach (var d in drvRep.Important)
+                sb.Append($"<tr><td>{E(d.Device)}</td><td>{E(d.ClassText)}</td><td>{E(d.Provider ?? "–")}</td><td>{E(d.Version ?? "–")}</td><td style=\"white-space:nowrap\">{(d.Date is DateTime dd ? $"{dd:dd.MM.yyyy}<br><span style=\"color:#6b7280\">{E(d.AgeText)}</span>" : "–")}</td><td style=\"color:{(d.Severity >= Severity.Info ? Col(d.Severity) : "#4b5563")}\">{E(d.Note ?? "")}</td></tr>");
+            sb.Append($"</table><p style=\"color:#6b7280;font-size:11px\">Dazu {drvRep.OtherCount} weitere Geräte mit Windows-eigenen Treibern (Tastatur, Maus, USB usw.).</p>");
+        }
+
+        // ---- crashes ----
+        if (chk?.Crashes is { Supported: true } cr && Has("crashes"))
+        {
+            sb.Append($"<h2>Abstürze &amp; Bluescreens (letzte {cr.Days} Tage)</h2>");
+            if (!cr.Any) sb.Append("<p>Keine Bluescreens, unerwarteten Neustarts oder Grafiktreiber-Abstürze gefunden.</p>");
+            else
+            {
+                if (cr.MainCause is CrashCause mc)
+                    sb.Append($"<p><b>Wahrscheinliche Ursache: {E(CrashReport.CauseText(mc))}</b><br><span style=\"color:#4b5563\">{E(CrashReport.Advice(mc))}</span></p>");
+                if (cr.Groups.Count > 0)
+                {
+                    sb.Append("<table><tr><th class=n>Anzahl</th><th>Stopcode</th><th>Bedeutung</th><th>Zuletzt</th></tr>");
+                    foreach (var g in cr.Groups)
+                        sb.Append($"<tr><td class=n>{g.Count}×</td><td style=\"white-space:nowrap\"><b>{g.Code.Short}</b><br><span style=\"color:#6b7280;font-size:11px\">{E(g.Code.Name)}</span></td><td>{E(g.Code.Meaning)}</td><td style=\"white-space:nowrap\">{g.Last:dd.MM.yyyy HH:mm}</td></tr>");
+                    sb.Append("</table>");
+                }
+                var extra = new List<string>();
+                if (cr.PowerLosses.Count > 0) extra.Add($"{cr.PowerLosses.Count}× ohne Bluescreen ausgegangen bzw. neu gestartet (zuletzt {cr.PowerLosses[0]:dd.MM. HH:mm}) – Stromversorgung, Reset oder Einfrieren");
+                if (cr.DriverResets.Count > 0) extra.Add($"{cr.DriverResets.Count}× Grafiktreiber abgestürzt und wiederhergestellt ({E(cr.DriverResets[0].Driver)}, zuletzt {cr.DriverResets[0].Time:dd.MM. HH:mm})");
+                int hw = cr.Whea.Count(w => w.Kind != WheaKind.Pcie);
+                if (hw > 0) extra.Add($"{hw} Hardwarefehler laut WHEA");
+                if (extra.Count > 0) sb.Append("<ul style=\"margin:6px 0;padding-left:18px\">" + string.Concat(extra.Select(x => $"<li>{x}</li>")) + "</ul>");
+            }
         }
 
         // ---- step overview ----

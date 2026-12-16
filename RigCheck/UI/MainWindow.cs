@@ -23,7 +23,7 @@ internal static class Palette
     public static IBrush B(string hex) => new SolidColorBrush(Color.Parse(hex));
 }
 
-public enum Page { Complete, System, Cpu, Ram, Gpu, Combined, Disk, Benchmark, Sensors, Log }
+public enum Page { Complete, System, Drivers, Cpu, Ram, Gpu, Combined, Disk, Benchmark, Sensors, Log }
 
 public sealed class MainWindow : Window
 {
@@ -72,6 +72,7 @@ public sealed class MainWindow : Window
 
     // system check / assessment
     private Control _systemPage = null!;
+    private Control? _driversPage;
     private StackPanel _checkList = null!;
     private TextBlock _checkInfo = null!;
     private Button _checkButton = null!;
@@ -271,6 +272,7 @@ public sealed class MainWindow : Window
         Group("ALLES IN EINEM");
         Nav(Page.Complete, "Komplettcheck", "Alle Tests + PDF-Bericht");
         Nav(Page.System, "System & Prüfung", "Hardware, Konfiguration, SSD");
+        Nav(Page.Drivers, "Treiber & Abstürze", "Treiber, Bluescreens erklärt");
         var toggle = new Button
         {
             Content = (_cfg.ShowSingleTests ? "▾" : "▸") + "  EINZELTESTS", FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Palette.Muted,
@@ -1120,6 +1122,7 @@ public sealed class MainWindow : Window
         }
         if (p is Page.Sensors) _content.Content = _sensorsPage;
         else if (p is Page.System) _content.Content = _systemPage;
+        else if (p is Page.Drivers) { _content.Content = _driversPage ??= BuildDriversPage(); }
         else if (p is Page.Log) _content.Content = _logPage;
         else
         {
@@ -1411,6 +1414,199 @@ public sealed class MainWindow : Window
         };
         Dispatcher.UIThread.Post(async () => { await Task.Delay(2500); await RunSystemCheckAsync(); });
         return new ScrollViewer { Content = page };
+    }
+
+    // ================= Treiber & Abstürze =================
+
+    private Control BuildDriversPage()
+    {
+        // ---- drivers card ----
+        var drvInfo = Label("Wird geprüft …", 12);
+        var drvList = new StackPanel { Spacing = 3, Margin = new Thickness(0, 10, 0, 0) };
+        var links = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var wuList = new StackPanel { Spacing = 2, Margin = new Thickness(0, 6, 0, 0) };
+        var recheck = new Button { Content = "Erneut prüfen", Padding = new Thickness(12, 4) };
+        var devmgr = new Button { Content = "Geräte-Manager", Padding = new Thickness(12, 4) };
+        var wu = new Button { Content = "Windows Update nach Treibern fragen", Padding = new Thickness(12, 4) };
+        ToolTip.SetTip(wu, "Fragt online bei Windows Update nach, welche Treiber-Updates es für diesen PC gibt (dauert bis zu ein paar Minuten). Es wird nichts installiert.");
+        devmgr.Click += (_, _) => { try { Process.Start(new ProcessStartInfo("devmgmt.msc") { UseShellExecute = true }); } catch { } };
+        wu.Click += async (_, _) =>
+        {
+            wu.IsEnabled = false;
+            wuList.Children.Clear();
+            wuList.Children.Add(Label("Frage Windows Update … (kann 1–3 Minuten dauern)", 12.5, Palette.Accent));
+            try
+            {
+                var found = await Task.Run(Drivers.WindowsUpdateSearch);
+                wuList.Children.Clear();
+                if (found.Count == 0) wuList.Children.Add(FindingRow(new Finding(Severity.Ok, "", "Windows Update bietet keine weiteren Treiber an"), 13));
+                else
+                {
+                    wuList.Children.Add(FindingRow(new Finding(Severity.Info, "", $"Windows Update bietet {found.Count} Treiber-Update(s) an",
+                        "Installieren über Einstellungen → Windows Update → Erweiterte Optionen → Optionale Updates. Grafiktreiber besser direkt vom Hersteller."), 13));
+                    foreach (var t in found) wuList.Children.Add(Label("•  " + t, 12.5, Palette.Text));
+                }
+            }
+            catch (Exception ex)
+            {
+                wuList.Children.Clear();
+                wuList.Children.Add(FindingRow(new Finding(Severity.Info, "", "Windows Update konnte nicht abgefragt werden", ex.Message), 13));
+            }
+            finally { wu.IsEnabled = true; }
+        };
+        var drvHead = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        drvHead.Children.Add(new StackPanel
+        {
+            Children =
+            {
+                Label("Treiber", 20, Palette.Text, FontWeight.SemiBold),
+                Label("Hat jedes Gerät einen Treiber? Kommen Grafik-, Chipsatz-, Audio- und Netzwerktreiber vom Hersteller und wie alt sind sie? Treiber werden nie automatisch geladen oder installiert.", 12.5),
+                drvInfo,
+            },
+        });
+        var drvButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Top, Children = { devmgr, recheck } };
+        Grid.SetColumn(drvButtons, 1);
+        drvHead.Children.Add(drvButtons);
+
+        // ---- crash card ----
+        var crInfo = Label("Wird gelesen …", 12);
+        var crBody = new StackPanel { Spacing = 6, Margin = new Thickness(0, 10, 0, 0) };
+        var dumps = new Button { Content = "Minidump-Ordner öffnen", Padding = new Thickness(12, 4) };
+        var reli = new Button { Content = "Zuverlässigkeitsverlauf", Padding = new Thickness(12, 4) };
+        ToolTip.SetTip(reli, "Windows-Zuverlässigkeitsüberwachung: alle Abstürze, Updates und Installationen auf einer Zeitleiste");
+        dumps.Click += (_, _) => Open(Directory.Exists(CrashAnalysis.MinidumpFolder) ? CrashAnalysis.MinidumpFolder : Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+        reli.Click += (_, _) => { try { Process.Start(new ProcessStartInfo("perfmon.exe", "/rel") { UseShellExecute = true }); } catch { } };
+        var crHead = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        crHead.Children.Add(new StackPanel
+        {
+            Children =
+            {
+                Label("Abstürze & Bluescreens", 20, Palette.Text, FontWeight.SemiBold),
+                Label("Bluescreens der letzten 90 Tage aus dem Windows-Ereignisprotokoll – mit Bedeutung des Stopcodes und wahrscheinlicher Ursache.", 12.5),
+                crInfo,
+            },
+        });
+        var crButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Top, Children = { reli, dumps } };
+        Grid.SetColumn(crButtons, 1);
+        crHead.Children.Add(crButtons);
+
+        async Task LoadAsync()
+        {
+            recheck.IsEnabled = false;
+            drvInfo.Text = "Wird geprüft …"; drvInfo.Foreground = Palette.Muted;
+            crInfo.Text = "Wird gelesen …"; crInfo.Foreground = Palette.Muted;
+            var (drv, cr) = await Task.Run(() => (Drivers.Check(SystemInfo.CpuName), CrashAnalysis.Analyze()));
+            FillDrivers(drv, drvInfo, drvList, links);
+            FillCrashes(cr, crInfo, crBody);
+            recheck.IsEnabled = true;
+        }
+        recheck.Click += async (_, _) => await LoadAsync();
+        Dispatcher.UIThread.Post(async () => { await Task.Delay(300); await LoadAsync(); });
+
+        var page = new StackPanel
+        {
+            Spacing = 14,
+            Children =
+            {
+                Card(new StackPanel { Children = { crHead, crBody } }, new Thickness(20, 16)),
+                Card(new StackPanel { Children = { drvHead, links, drvList, new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { wu, wuList } } } }, new Thickness(20, 16)),
+            },
+        };
+        return new ScrollViewer { Content = page };
+    }
+
+    private static void FillDrivers(DriverReport r, TextBlock info, StackPanel list, WrapPanel links)
+    {
+        list.Children.Clear(); links.Children.Clear();
+        if (!r.Supported) { info.Text = "Die Treiberprüfung ist nur unter Windows verfügbar."; return; }
+        int crit = r.Important.Count(d => d.Severity == Severity.Critical), warn = r.Important.Count(d => d.Severity == Severity.Warning) + r.Hints.Count(h => h.Severity == Severity.Warning);
+        info.Text = crit + warn == 0 ? $"Keine Probleme · {r.Important.Count} wichtige Treiber, {r.OtherCount} weitere Geräte mit Windows-Treibern"
+            : $"{(crit > 0 ? $"{crit} Gerät(e) ohne Treiber" : "")}{(crit > 0 && warn > 0 ? ", " : "")}{(warn > 0 ? $"{warn} Hinweis(e)" : "")} · {r.OtherCount} weitere Geräte mit Windows-Treibern";
+        info.Foreground = crit > 0 ? Palette.Red : warn > 0 ? Palette.Orange : Palette.Green;
+        foreach (var (label, url) in r.Links)
+        {
+            var b = new Button { Content = label + " ↗", Padding = new Thickness(10, 3), Margin = new Thickness(0, 0, 6, 4), FontSize = 12 };
+            ToolTip.SetTip(b, url);
+            b.Click += (_, _) => Open(url);
+            links.Children.Add(b);
+        }
+        foreach (var h in r.Hints) list.Children.Add(FindingRow(new Finding(h.Severity, "", h.Title, h.Detail), 13));
+        foreach (var g in r.Important.GroupBy(d => d.ErrorCode != 0 ? "OHNE FUNKTIONIERENDEN TREIBER" : d.ClassText.ToUpperInvariant()).OrderBy(g => g.Key.StartsWith("OHNE") ? -1 : Drivers.ClassOrder(g.First().Class)))
+        {
+            list.Children.Add(Label(g.Key, 10.5, Palette.Muted, FontWeight.SemiBold));
+            foreach (var d in g)
+            {
+                string meta = string.Join(" · ", new[] { d.Provider, d.Version, d.Date is DateTime dt ? $"{dt:dd.MM.yyyy} ({d.AgeText})" : null }.Where(x => !string.IsNullOrEmpty(x)));
+                string detail = string.Join(" – ", new[] { meta, d.Note }.Where(x => !string.IsNullOrEmpty(x)));
+                list.Children.Add(FindingRow(new Finding(d.Severity, "", d.Device, detail), 13));
+            }
+        }
+    }
+
+    /// <summary>Inter turns "0x116" into "0×116" – switch that ligature off for stop codes.</summary>
+    private static TextBlock NoCalt(TextBlock t) { t.FontFeatures = new FontFeatureCollection { FontFeature.Parse("-calt") }; return t; }
+
+    private static void FillCrashes(CrashReport r, TextBlock info, StackPanel body)
+    {
+        body.Children.Clear();
+        if (!r.Supported) { info.Text = "Die Absturz-Analyse ist nur unter Windows verfügbar."; return; }
+        if (!r.Any)
+        {
+            info.Text = $"Keine Bluescreens, unerwarteten Neustarts oder Grafiktreiber-Abstürze in den letzten {r.Days} Tagen.";
+            info.Foreground = Palette.Green;
+            return;
+        }
+        info.Text = $"{r.Bluescreens.Count} Bluescreen(s), {r.PowerLosses.Count}× ohne Bluescreen ausgegangen, {r.DriverResets.Count}× Grafiktreiber neu gestartet · letzte {r.Days} Tage{(r.MinidumpCount > 0 ? $" · {r.MinidumpCount} Minidump(s)" : "")}";
+        info.Foreground = r.Bluescreens.Count > 0 ? Palette.Red : Palette.Orange;
+        if (r.MainCause is CrashCause mc)
+            body.Children.Add(new Border
+            {
+                Background = Palette.NavSel, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9),
+                Child = new StackPanel
+                {
+                    Spacing = 3,
+                    Children =
+                    {
+                        Label("WAHRSCHEINLICHE URSACHE", 10.5, Palette.Muted, FontWeight.SemiBold),
+                        Label(CrashReport.CauseText(mc), 16, Palette.Text, FontWeight.SemiBold),
+                        Label("Was tun: " + CrashReport.Advice(mc), 12.5, Palette.Text),
+                    },
+                },
+            });
+        if (r.Groups.Count > 0)
+        {
+            body.Children.Add(Label("BLUESCREENS NACH STOPCODE", 10.5, Palette.Muted, FontWeight.SemiBold));
+            foreach (var g in r.Groups)
+            {
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("56,*"), Margin = new Thickness(0, 2) };
+                row.Children.Add(Label($"{g.Count}×", 20, Palette.Red, FontWeight.Bold));
+                var t = new StackPanel
+                {
+                    Spacing = 1,
+                    Children =
+                    {
+                        NoCalt(Label($"{g.Code.Short}  {g.Code.Name}  ·  {CrashReport.CauseText(g.Code.Cause)}", 13.5, Palette.Text, FontWeight.SemiBold)),
+                        Label(g.Code.Meaning, 12.5, Palette.Text),
+                        Label("Am " + string.Join(", ", g.Times.OrderByDescending(x => x).Take(8).Select(x => $"{x:dd.MM. HH:mm}")) + (g.Count > 8 ? " …" : ""), 11.5),
+                    },
+                };
+                Grid.SetColumn(t, 1);
+                row.Children.Add(t);
+                body.Children.Add(row);
+            }
+        }
+        if (r.PowerLosses.Count > 0)
+            body.Children.Add(FindingRow(new Finding(Severity.Warning, "", $"{r.PowerLosses.Count}× ohne Bluescreen ausgegangen oder neu gestartet",
+                "Stromausfall, Reset-/Power-Taste, Netzteil oder komplettes Einfrieren – am " + string.Join(", ", r.PowerLosses.Take(8).Select(x => $"{x:dd.MM. HH:mm}"))), 13));
+        if (r.DriverResets.Count > 0)
+            body.Children.Add(FindingRow(new Finding(Severity.Warning, "", $"{r.DriverResets.Count}× Grafiktreiber abgestürzt und wiederhergestellt ({r.DriverResets[0].Driver})",
+                "Bild kurz schwarz, Spiel abgestürzt – ohne Bluescreen. Am " + string.Join(", ", r.DriverResets.Take(8).Select(x => $"{x.Time:dd.MM. HH:mm}"))), 13));
+        int hw = r.Whea.Count(w => w.Kind != WheaKind.Pcie);
+        if (hw > 0)
+            body.Children.Add(FindingRow(new Finding(Severity.Warning, "", $"{hw} Hardwarefehler laut WHEA",
+                string.Join(", ", r.Whea.Where(w => w.Kind != WheaKind.Pcie).GroupBy(w => w.KindText).Select(g => $"{g.Key}: {g.Count()}"))), 13));
+        if (r.Bluescreens.Count > 0 && r.MinidumpCount == 0)
+            body.Children.Add(Label("Keine Minidumps vorhanden – unter Systemeigenschaften → Starten und Wiederherstellen „Kleines Speicherabbild“ aktivieren, damit beim nächsten Bluescreen der Verursacher (Treiberdatei) ermittelt werden kann.", 11.5));
     }
 
     private async Task RunSystemCheckAsync()

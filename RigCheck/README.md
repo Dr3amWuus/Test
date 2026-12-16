@@ -84,6 +84,11 @@ Jeder Test wird mit seinen Kennwerten gespeichert (Ordner „Verlauf“ bei den 
 Unter „System & Prüfung“ und im Bericht: Mainboard, BIOS, RAM, Grafikkarte, Laufwerke, Netzwerk, Monitore mit Seriennummern –
 kopierbar für Excel/Rechnung oder als CSV.
 
+## Treiber & Abstürze
+
+- **Absturz-Analyse:** Bluescreens der letzten 90 Tage aus dem Ereignisprotokoll, nach Stopcode gruppiert und erklärt (0x116 = Grafik, 0x124 = Hardware/WHEA, 0x1A = RAM, 0x101 = CPU-Übertaktung …), mit wahrscheinlicher Ursache und Empfehlung. Neustarts ohne Bluescreen und Grafiktreiber-Abstürze (Ereignis 4101) werden getrennt gezählt.
+- **Treiber-Check:** Geräte ohne Treiber, Windows-Standardtreiber statt Herstellertreiber, Alter des Grafiktreibers, fehlender AMD-Chipsatztreiber. Links zu NVIDIA/AMD/Intel und Abfrage bei Windows Update – es wird nie automatisch etwas installiert.
+
 ## Einzeltests
 
 | Test | Was wird geprüft | Findet |

@@ -62,6 +62,13 @@ public static class Program
             var inv = RigCheck.Core.Hardware.Inventory.Collect();
             Console.WriteLine($"\nTeileliste ({inv.Count}):");
             foreach (var i in inv) Console.WriteLine($"  {i.Kind,-16} {i.Model}  |  SN: {i.Serial ?? "–"}  |  {i.Details}");
+            var drv = chk.Drivers ?? RigCheck.Core.Checks.Drivers.Check(SystemInfo.CpuName);
+            Console.WriteLine($"\nTreiber ({drv.Important.Count} wichtige, {drv.OtherCount} weitere):");
+            foreach (var h in drv.Hints) Console.WriteLine($"  [{h.Severity,-8}] {h.Title}");
+            foreach (var d in drv.Important) Console.WriteLine($"  [{d.Severity,-8}] {d.ClassText,-22} {d.Device}  |  {d.Provider} {d.Version} {d.Date:dd.MM.yyyy}  |  {d.Note}");
+            var cr = chk.Crashes ?? RigCheck.Core.Checks.CrashAnalysis.Analyze();
+            Console.WriteLine($"\nAbstürze ({cr.Days} Tage): {cr.Bluescreens.Count} Bluescreens, {cr.PowerLosses.Count} ohne Bluescreen, {cr.DriverResets.Count} Grafiktreiber-Neustarts");
+            foreach (var g in cr.Groups) Console.WriteLine($"  {g.Count}× {g.Code.Short} {g.Code.Name} – {g.Code.Meaning}");
             return 0;
         }
         double stepSec = double.TryParse(Arg("--step-seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ss) ? ss : 6;

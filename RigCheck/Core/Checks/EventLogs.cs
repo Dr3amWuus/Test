@@ -69,6 +69,22 @@ public static class EventLogs
         return list.OrderByDescending(c => c.Time).ToList();
     }
 
+    /// <summary>"Display driver … stopped responding and has successfully recovered" (Display 4101 = GPU timeout without blue screen).</summary>
+    public static List<(DateTime, string)> DisplayResets(DateTime since, int max = 100)
+    {
+        var list = new List<(DateTime, string)>();
+        if (!OperatingSystem.IsWindows()) return list;
+        foreach (var (time, _, msg) in Query($"*[System[Provider[@Name='Display'] and (EventID=4101) and TimeCreated[@SystemTime>='{IsoUtc(since)}']]]", max))
+            list.Add((time, DisplayDriver(msg)));
+        return list;
+    }
+
+    public static string DisplayDriver(string msg)
+    {
+        var m = Regex.Match(msg, @"(?:driver|treiber)\s+(\S+)", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : "Grafiktreiber";
+    }
+
     private static List<(DateTime time, int id, string message)> Query(string xpath, int max)
     {
         var list = new List<(DateTime, int, string)>();

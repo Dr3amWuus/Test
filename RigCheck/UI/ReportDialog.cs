@@ -24,7 +24,7 @@ public sealed class ReportDialog : Window
     private readonly TextBlock _info = new() { FontSize = 11.5, Foreground = Palette.Muted, TextWrapping = TextWrapping.Wrap };
 
     /// <summary>Sections a customer usually needs (button "Nur das Wichtigste").</summary>
-    private static readonly string[] Essentials = { "assessment", "compare", "inventory", "system", "drives", "overview", "perf", "charts" };
+    private static readonly string[] Essentials = { "assessment", "compare", "inventory", "system", "drives", "drivers", "crashes", "overview", "perf", "charts" };
 
     public ReportDialog(ICollection<string> excluded, Func<ReportChoice, string>? buildHtml, List<RunSummary> earlier, string? preselectId = null)
     {

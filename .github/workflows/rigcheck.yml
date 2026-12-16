@@ -43,6 +43,8 @@ jobs:
           Write-Output $out
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if ($out -notmatch "Teileliste \(([1-9]\d*)\)" -or $out -notmatch "Mainboard") { Write-Error "Parts list (inventory) empty"; exit 1 }
+          if ($out -notmatch "Treiber \(([1-9]\d*) wichtige") { Write-Error "Driver check found no drivers"; exit 1 }
+          if ($out -notmatch "\(90 Tage\): \d+ Blue") { Write-Error "Crash analysis missing"; exit 1 }
 
       - name: GPU self test (compute / VRAM / 3D on the software renderer)
         shell: pwsh
@@ -93,6 +95,7 @@ jobs:
           if ($out -notmatch "Vergleich mit: \d") { Write-Error "No earlier run found for the before/after comparison"; exit 1 }
           $html = Get-Content (Get-ChildItem "$env:TEMP/rigcheck-reports/*.html" | Select-Object -First 1) -Raw
           if ($html -notmatch "Vorher / Nachher" -or $html -notmatch "Teileliste mit Seriennummern") { Write-Error "Report misses before/after or parts list"; exit 1 }
+          if ($html -notmatch "<h2>Treiber</h2>" -or $html -notmatch "Bluescreens \(letzte 90 Tage\)") { Write-Error "Report misses drivers or crash section"; exit 1 }
           New-Item -ItemType Directory -Force -Path sample-report | Out-Null
           Copy-Item "$env:TEMP/rigcheck-reports/*" sample-report/
           if (-not (Get-ChildItem sample-report/*.pdf)) { Write-Error "No PDF created"; exit 1 }

@@ -252,6 +252,47 @@ public static class CheckSelfTest
             Expect(Inventory.Clean("To be filled by O.E.M.") == null && Inventory.Clean("00000000") == null && Inventory.Clean(" S7KHNJ0X123 ") == "S7KHNJ0X123", "Platzhalter-Seriennummern werden ausgeblendet");
         }
 
+        Console.WriteLine("\n[10] Absturz-Analyse: 4× 0x116 + unerwartete Neustarts");
+        {
+            var n = new DateTime(2026, 12, 10, 20, 0, 0);
+            var crashes = new List<CrashEvent>
+            {
+                new(n, "Bluescreen", "Stopcode 0x00000116"), new(n.AddSeconds(25), "Unerwartet ausgeschaltet / neu gestartet", "Kernel-Power 41"),
+                new(n.AddDays(-2), "Bluescreen", "Stopcode 0x00000116"), new(n.AddDays(-2).AddSeconds(10), "Unerwartet ausgeschaltet / neu gestartet", "Kernel-Power 41"),
+                new(n.AddDays(-5), "Bluescreen", "Stopcode 0x00000116"), new(n.AddDays(-8), "Bluescreen", "Stopcode 0x00000116"),
+                new(n.AddDays(-9), "Bluescreen", "Stopcode 0x1000007e"),
+                new(n.AddDays(-15), "Unerwartet ausgeschaltet / neu gestartet", "Kernel-Power 41"),
+            };
+            var cr = CrashAnalysis.Build(crashes, new() { (n.AddDays(-1), EventLogs.DisplayDriver("Der Anzeigetreiber nvlddmkm reagiert nicht mehr und wurde erfolgreich wiederhergestellt.")) }, new(), 90);
+            Expect(cr.Groups.Count == 2 && cr.Groups[0].Count == 4 && cr.Groups[0].Code.Name == "VIDEO_TDR_FAILURE", "4× 0x116 → VIDEO_TDR_FAILURE gruppiert");
+            Expect(cr.Groups[1].Code.Code == 0x7E, "0x1000007E wird als 0x7E (SYSTEM_THREAD_EXCEPTION) erkannt");
+            Expect(cr.PowerLosses.Count == 1, $"Kernel-Power 41 direkt nach Bluescreen zählt nicht doppelt → 1 echter Stromverlust (ist {cr.PowerLosses.Count})");
+            Expect(cr.MainCause == CrashCause.Gpu, $"wahrscheinliche Ursache: Grafikkarte / Grafiktreiber (ist {cr.MainCause})");
+            Expect(cr.DriverResets.Count == 1 && cr.DriverResets[0].Driver == "nvlddmkm", "Display 4101: Treiber „nvlddmkm“ erkannt");
+            Expect(CrashAnalysis.Lookup(0x124).Cause == CrashCause.Hardware && CrashAnalysis.Lookup(0x1A).Cause == CrashCause.Ram && CrashAnalysis.Lookup(0x101).Cause == CrashCause.Cpu, "0x124 Hardware, 0x1A RAM, 0x101 CPU");
+            Expect(CrashAnalysis.Describe(crashes.Where(c => c.Kind == "Bluescreen")).StartsWith("4× 0x116 VIDEO_TDR_FAILURE (Grafikkarte"), "Bewertungstext: „4× 0x116 VIDEO_TDR_FAILURE (Grafikkarte …)“");
+            var power = CrashAnalysis.Build(new() { new(n, "Unerwartet ausgeschaltet / neu gestartet", "Kernel-Power 41") }, new(), new(), 90);
+            Expect(power.MainCause == CrashCause.Power, "nur Kernel-Power 41 → Stromversorgung");
+        }
+
+        Console.WriteLine("\n[11] Treiber-Check");
+        {
+            var r = Drivers.Analyze(Drivers.Demo(), "AMD Ryzen 7 9800X3D 8-Core Processor");
+            DriverInfo? D(string name) => r.Important.FirstOrDefault(d => d.Device.StartsWith(name));
+            Expect(D("PCI-Gerät")?.Severity == Severity.Critical, "Gerät ohne Treiber (Code 28) → rot");
+            Expect(D("NVIDIA GeForce")?.Severity == Severity.Warning, "Grafiktreiber älter als ein Jahr → Hinweis");
+            Expect(D("AMD Radeon")?.Severity == Severity.Ok, "Grafiktreiber 3 Monate alt → ok");
+            Expect(D("MediaTek Wi-Fi")?.Severity == Severity.Info, "WLAN mit Windows-Standardtreiber → Info");
+            Expect(D("HID-konformes") == null && D("USB-Massenspeicher") == null && r.OtherCount >= 2, "Windows-Geräte (Maus, USB-Stick) werden nur gezählt");
+            Expect(!r.Hints.Any(h => h.Title.Contains("Chipsatz")), "AMD-Chipsatztreiber vorhanden → kein Hinweis");
+            Expect(r.GpuVendors.Contains("NVIDIA") && r.Links.Any(l => l.Url.Contains("nvidia.com")) && r.Links.Any(l => l.Url.Contains("amd.com")), "Links zu NVIDIA- und AMD-Treiberseite");
+            var noChip = Drivers.Analyze(Drivers.Demo().Where(d => d.Class != "System").ToList(), "AMD Ryzen 7 9800X3D");
+            Expect(noChip.Hints.Any(h => h.Severity == Severity.Warning && h.Title == "AMD-Chipsatztreiber fehlt"), "ohne AMD-Systemtreiber → „AMD-Chipsatztreiber fehlt“");
+            var ms = Drivers.Analyze(new() { new("Microsoft Basic Display Adapter", "Display", "10.0.26100.1", DateTime.Now.AddYears(-2), "Microsoft", "(Standardanzeigetypen)", @"PCI\VEN_10DE&DEV_2C05", 0) }, "Intel Core i7");
+            Expect(ms.Important.Single().Severity == Severity.Warning && ms.Important.Single().Note!.Contains("Standardtreiber"), "Grafik nur mit Windows-Standardtreiber → Hinweis");
+            Expect(new DriverInfo("x", null, null, DateTime.Now.AddMonths(-14), null, null, "", 0).AgeText == "1 Jahr 2 Monate alt", "Alter „1 Jahr 2 Monate alt“");
+        }
+
         Console.WriteLine(_fail == 0 ? "\nAlle Prüfungen bestanden." : $"\n{_fail} Prüfung(en) fehlgeschlagen.");
         return _fail;
     }
